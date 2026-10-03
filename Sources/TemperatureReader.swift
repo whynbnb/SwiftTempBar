@@ -2,20 +2,7 @@ import Foundation
 
 final class TemperatureReader {
     func readTemperature(mode: DisplayMode) -> Double? {
-        let sensors = Self.getThermalSensors()
-        var hottest: Double?
-
-        for sensor in sensors {
-            guard sensor.value >= 0.0 && sensor.value < 110.0 else { continue }
-            let match = switch mode {
-            case .cpu: Self.isLikelyCPUName(sensor.name)
-            case .gpu: Self.isLikelyGPUName(sensor.name)
-            }
-            if match, sensor.value > (hottest ?? 0) {
-                hottest = sensor.value
-            }
-        }
-        return hottest
+        Self.hottestTemperature(mode: mode)
     }
 }
 
@@ -25,11 +12,6 @@ enum DisplayMode: Hashable {
 }
 
 private extension TemperatureReader {
-    struct ThermalSensor {
-        let name: String
-        let value: Double
-    }
-
     static func isLikelyCPUName(_ name: String) -> Bool {
         name.hasPrefix("PMU tdie") ||
         name.hasPrefix("PMU tdev") ||
@@ -89,40 +71,48 @@ private func rawRelease(_ ptr: UnsafeMutableRawPointer) {
 }
 
 private extension TemperatureReader {
-    static func getThermalSensors() -> [ThermalSensor] {
+    // 关键优化：copyProperty(名字) 极廉价、copyEvent(读取温度) 极昂贵（约 1ms/个）。
+    // 因此先按名字匹配当前模式，仅对匹配的传感器读取事件；结果与「全读后再筛选」完全一致。
+    static func hottestTemperature(mode: DisplayMode) -> Double? {
         guard let create = HIDAPI.create,
               let setMatching = HIDAPI.setMatching,
               let copyServices = HIDAPI.copyServices,
               let copyProperty = HIDAPI.copyProperty,
               let copyEvent = HIDAPI.copyEvent,
               let getFloatValue = HIDAPI.getFloatValue
-        else { return [] }
+        else { return nil }
 
         // 不缓存 HID 客户端：私有 API 行为不确定，缓存 system/services 可能导致
         // 传感器热插拔后读不到数据。每次重建更安全，单次开销可接受。
-        guard let system = create(kCFAllocatorDefault) else { return [] }
+        guard let system = create(kCFAllocatorDefault) else { return nil }
         _ = setMatching(system, thermalMatchingDict)
-        guard let services = copyServices(system)?.takeRetainedValue() else { rawRelease(system); return [] }
+        guard let services = copyServices(system)?.takeRetainedValue() else { rawRelease(system); return nil }
 
-        var sensors: [ThermalSensor] = []
+        var hottest: Double?
         let count = CFArrayGetCount(services)
         let field = Int32(kIOHIDEventTypeTemperature << 16)
         for i in 0..<count {
-            let ptr = UnsafeMutableRawPointer(mutating: CFArrayGetValueAtIndex(services, i))
+            let ptr = UnsafeMutableRawPointer(mutating: CFArrayGetValueAtIndex(services, i))!
             let name: String
-            if let ref = copyProperty(ptr!, "Product" as CFString) {
+            if let ref = copyProperty(ptr, "Product" as CFString) {
                 name = ref.takeRetainedValue() as? String ?? "noname"
             } else {
                 name = "noname"
             }
-            var value: Double = 0
-            if let event = copyEvent(ptr!, kIOHIDEventTypeTemperature, 0, 0) {
-                value = getFloatValue(event, field)
-                rawRelease(event)
+            let match = switch mode {
+            case .cpu: isLikelyCPUName(name)
+            case .gpu: isLikelyGPUName(name)
             }
-            sensors.append(ThermalSensor(name: name, value: value))
+            guard match else { continue }
+            if let event = copyEvent(ptr, kIOHIDEventTypeTemperature, 0, 0) {
+                let value = getFloatValue(event, field)
+                rawRelease(event)
+                if value >= 0.0 && value < 110.0 && value > (hottest ?? 0) {
+                    hottest = value
+                }
+            }
         }
         rawRelease(system)
-        return sensors
+        return hottest
     }
 }
