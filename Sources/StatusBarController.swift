@@ -1,6 +1,11 @@
 import AppKit
 import ServiceManagement
 
+private enum TempUnit {
+    case celsius
+    case fahrenheit
+}
+
 @main
 @MainActor
 final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -24,6 +29,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var lang: String {
         didSet { UserDefaults.standard.set(lang, forKey: "lang") }
     }
+    private var unit: TempUnit {
+        didSet { UserDefaults.standard.set(unit == .fahrenheit ? "f" : "c", forKey: "unit") }
+    }
 
     override init() {
         let ud = UserDefaults.standard
@@ -33,6 +41,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         self.colorMode = ud.bool(forKey: "colorMode")
         self.iconStyle = ud.bool(forKey: "iconStyle")
         self.lang = ud.string(forKey: "lang") ?? "en"
+        self.unit = ud.string(forKey: "unit") == "f" ? .fahrenheit : .celsius
         super.init()
     }
 
@@ -72,6 +81,12 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         return ("●", colorForTemp(temp))
     }
 
+    // 温度一律以摄氏存储与比较（保证颜色阈值口径不变），仅在展示时按所选单位换算。
+    private func formatTemp(_ celsius: Double) -> String {
+        let value = unit == .fahrenheit ? celsius * 9.0 / 5.0 + 32.0 : celsius
+        return String(format: "%.0f°", value)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -96,7 +111,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     // 温度读取在主线程同步执行：单次 HID 调用很快（<1ms），实测无卡顿。
     // 若未来传感器增多导致延迟，可考虑移至后台队列 + 回主线程更新 UI。
-    private func refresh() {
+    private func refresh(force: Bool = false) {
         let temp = reader.readTemperature(mode: displayMode)
         guard let t = temp else {
             if lastTemp != nil {
@@ -105,9 +120,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             }
             return
         }
-        guard t != lastTemp else { return }
+        guard force || t != lastTemp else { return }
         lastTemp = t
-        let text = String(format: "%.0f°", t)
+        let text = formatTemp(t)
         if iconStyle {
             let (icon, iconColor) = Self.iconForTemp(t)
             let attrStr = NSMutableAttributedString()
@@ -155,6 +170,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         menu.addItem(checkItem("CPU", on: displayMode == .cpu, action: #selector(switchMode(_:)), represented: "cpu"))
         menu.addItem(checkItem("GPU", on: displayMode == .gpu, action: #selector(switchMode(_:)), represented: "gpu"))
+        menu.addItem(.separator())
+        menu.addItem(checkItem("°C", on: unit == .celsius, action: #selector(switchUnit(_:)), represented: "c"))
+        menu.addItem(checkItem("°F", on: unit == .fahrenheit, action: #selector(switchUnit(_:)), represented: "f"))
         menu.addItem(.separator())
 
         let intervalTitle = "\(L.t("Interval", lang)): \(L.sec(interval, lang))"
@@ -224,15 +242,22 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         rebuildMenu()
     }
 
+    @objc private func switchUnit(_ sender: NSMenuItem) {
+        guard let v = sender.representedObject as? String else { return }
+        unit = v == "f" ? .fahrenheit : .celsius
+        refresh(force: true)
+        rebuildMenu()
+    }
+
     @objc private func toggleColorMode() {
         colorMode.toggle()
-        refresh()
+        refresh(force: true)
         rebuildMenu()
     }
 
     @objc private func toggleIconStyle() {
         iconStyle.toggle()
-        refresh()
+        refresh(force: true)
         rebuildMenu()
     }
 
@@ -318,7 +343,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func switchMode(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? String else { return }
         if v == "cpu" { displayMode = .cpu } else { displayMode = .gpu }
-        refresh()
+        refresh(force: true)
         rebuildMenu()
     }
 

@@ -12,6 +12,7 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 
 - Real-time CPU / GPU temperature display in the menu bar
 - Switchable CPU and GPU mode
+- Celsius / Fahrenheit unit switch
 - Color-coded temperature display (optional):
   - Blue: < 35°C (Low)
   - Green: 35–45°C (Normal)
