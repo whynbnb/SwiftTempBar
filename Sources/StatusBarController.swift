@@ -50,6 +50,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             "Interval": "刷新间隔",
             "Launch at Login": "开机自启",
             "Quit": "退出",
+            "Restart": "重启",
             "-1 sec": "-1 秒",
             "+1 sec": "+1 秒",
         ]
@@ -202,8 +203,14 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(item)
         menu.addItem(.separator())
 
+        let restartText = L.t("Restart", lang)
+        let restart = NSMenuItem(title: restartText, action: #selector(restartApp), keyEquivalent: "")
+        restart.target = self
+        restart.attributedTitle = NSAttributedString(string: restartText, attributes: [.foregroundColor: NSColor.labelColor])
+        menu.addItem(restart)
+
         let quitText = L.t("Quit", lang)
-        let quit = NSMenuItem(title: quitText, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: quitText, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.attributedTitle = NSAttributedString(string: quitText, attributes: [.foregroundColor: NSColor.labelColor])
         menu.addItem(quit)
 
@@ -296,6 +303,16 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func openActivityMonitor() {
         let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
         NSWorkspace.shared.open(url)
+    }
+
+    // 通过 LaunchServices 以 -n（新实例）方式重新拉起自身，成功后再退出当前进程。
+    @objc private func restartApp() {
+        let url = URL(fileURLWithPath: Bundle.main.bundlePath)
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
     }
 
     @objc private func switchMode(_ sender: NSMenuItem) {
