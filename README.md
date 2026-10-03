@@ -19,6 +19,7 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
   - Orange: 46–55°C (High)
   - Red: ≥ 56°C (Overheating)
 - Icon prefix mode (optional) — colored dot ● before temperature for better visibility
+- Dot-only mode (optional) — show only the colored dot ●, hiding the number
 - Fan speed display with RPM range (read on menu open)
 - One-click open Activity Monitor
 - One-click open GitHub repository

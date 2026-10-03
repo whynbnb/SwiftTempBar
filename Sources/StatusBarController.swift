@@ -26,6 +26,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var iconStyle: Bool {
         didSet { UserDefaults.standard.set(iconStyle, forKey: "iconStyle") }
     }
+    private var dotOnly: Bool {
+        didSet { UserDefaults.standard.set(dotOnly, forKey: "dotOnly") }
+    }
     private var lang: String {
         didSet { UserDefaults.standard.set(lang, forKey: "lang") }
     }
@@ -40,6 +43,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         self.displayMode = ud.string(forKey: "displayMode") == "gpu" ? .gpu : .cpu
         self.colorMode = ud.bool(forKey: "colorMode")
         self.iconStyle = ud.bool(forKey: "iconStyle")
+        self.dotOnly = ud.bool(forKey: "dotOnly")
         self.lang = ud.string(forKey: "lang") ?? "en"
         self.unit = ud.string(forKey: "unit") == "f" ? .fahrenheit : .celsius
         super.init()
@@ -52,6 +56,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         private static let zh: [String: String] = [
             "Activity Monitor": "活动监视器",
             "Color Mode": "彩色模式",
+            "Dot Only": "仅圆点",
             "Fan": "风扇",
             "No Fan": "无风扇",
             "GitHub": "GitHub",
@@ -115,15 +120,20 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let temp = reader.readTemperature(mode: displayMode)
         guard let t = temp else {
             if lastTemp != nil {
-                statusItem.button?.title = "--°"
                 lastTemp = nil
+                statusItem.button?.title = "--°"
             }
             return
         }
         guard force || t != lastTemp else { return }
         lastTemp = t
         let text = formatTemp(t)
-        if iconStyle {
+        if dotOnly {
+            statusItem.button?.attributedTitle = NSAttributedString(string: "●", attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: Self.colorForTemp(t)
+            ])
+        } else if iconStyle {
             let (icon, iconColor) = Self.iconForTemp(t)
             let attrStr = NSMutableAttributedString()
             attrStr.append(NSAttributedString(string: icon + " ", attributes: [
@@ -155,11 +165,13 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         return item
     }
 
-    private func checkItem(_ title: String, on: Bool, action: Selector, represented: Any? = nil) -> NSMenuItem {
+    private func checkItem(_ title: String, on: Bool, action: Selector, enabled: Bool = true, represented: Any? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
         item.state = on ? .on : .off
-        item.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.labelColor])
+        item.isEnabled = enabled
+        let color: NSColor = enabled ? .labelColor : .disabledControlTextColor
+        item.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: color])
         if let represented { item.representedObject = represented }
         return item
     }
@@ -173,6 +185,14 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(.separator())
         menu.addItem(checkItem("°C", on: unit == .celsius, action: #selector(switchUnit(_:)), represented: "c"))
         menu.addItem(checkItem("°F", on: unit == .fahrenheit, action: #selector(switchUnit(_:)), represented: "f"))
+        menu.addItem(.separator())
+        menu.addItem(checkItem("English", on: lang == "en", action: #selector(switchLang(_:)), represented: "en"))
+        menu.addItem(checkItem("中文", on: lang == "zh", action: #selector(switchLang(_:)), represented: "zh"))
+        menu.addItem(.separator())
+
+        menu.addItem(checkItem(L.t("Dot Only", lang), on: dotOnly, action: #selector(toggleDotOnly)))
+        menu.addItem(checkItem(L.t("Color Mode", lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
+        menu.addItem(checkItem(L.t("Icon Prefix", lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
         menu.addItem(.separator())
 
         let intervalTitle = "\(L.t("Interval", lang)): \(L.sec(interval, lang))"
@@ -191,15 +211,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         intervalItem.submenu = submenu
         menu.addItem(intervalItem)
 
-        menu.addItem(.separator())
-
-        menu.addItem(checkItem(L.t("Color Mode", lang), on: colorMode, action: #selector(toggleColorMode)))
-        menu.addItem(checkItem(L.t("Icon Prefix", lang), on: iconStyle, action: #selector(toggleIconStyle)))
         menu.addItem(checkItem(L.t("Launch at Login", lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
-        menu.addItem(.separator())
-
-        menu.addItem(checkItem("English", on: lang == "en", action: #selector(switchLang(_:)), represented: "en"))
-        menu.addItem(checkItem("中文", on: lang == "zh", action: #selector(switchLang(_:)), represented: "zh"))
         menu.addItem(.separator())
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -257,6 +269,12 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     @objc private func toggleIconStyle() {
         iconStyle.toggle()
+        refresh(force: true)
+        rebuildMenu()
+    }
+
+    @objc private func toggleDotOnly() {
+        dotOnly.toggle()
         refresh(force: true)
         rebuildMenu()
     }
