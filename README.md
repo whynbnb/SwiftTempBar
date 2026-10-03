@@ -1,6 +1,17 @@
+<p align="center">
+  <img src="docs/logo.png" width="128" alt="SwiftTempBar logo">
+</p>
+
 # SwiftTempBar
 
-> Built with GLM-5.1 / GLM-5.2 (OpenCode) Vibe Coding.
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-15.0%2B-blue?style=flat-square" alt="macOS 15.0+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-black?style=flat-square" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square" alt="Swift 6">
+  <img src="https://img.shields.io/badge/dependencies-none-brightgreen?style=flat-square" alt="No dependencies">
+</p>
+
+> Built with Vibe Coding (DeepSeek V4.1 Flash / OpenCode).
 
 [中文文档](README_CN.md)
 
@@ -25,6 +36,7 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 - Session peak — highest / lowest temperature since the last wake / unlock (per mode), shown at the top of the menu
 - One-click open Activity Monitor
 - One-click open GitHub repository
+- Restart or quit directly from the menu
 - Version label in menu
 - Configurable refresh interval with presets (1s / 2s / 3s / 5s / 10s / 15s / 30s / 45s / 60s) and fine-tuning (±1s)
 - Settings persistence across restarts
@@ -47,12 +59,14 @@ SwiftTempBar reads hardware temperature sensors through macOS private IOKit/HID 
 2. **IOHIDEventSystemClientSetMatching** — filters devices by `UsagePage=0xFF00, Usage=5` (temperature sensors)
 3. **IOHIDEventSystemClientCopyServices** — enumerates all matching sensor services
 4. **IOHIDServiceClientCopyProperty** — reads each sensor's name ("Product")
-5. **IOHIDServiceClientCopyEvent** — retrieves a temperature event (`kIOHIDEventTypeTemperature = 15`)
+5. **IOHIDServiceClientCopyEvent** — for sensors matching the selected mode only, retrieves a temperature event (`kIOHIDEventTypeTemperature = 15`)
 6. **IOHIDEventGetFloatValue** — extracts the temperature value
 
 Sensors are classified by name prefix:
 - **CPU**: `PMU tdie`, `PMU tdev`, `pACC MTR Temp`, `eACC MTR Temp`, etc.
 - **GPU**: `GPU MTR Temp Sensor`, `PMU2 tdie`, `PMU2 tdev`, etc.
+
+Reading the name is essentially free while copying the event is comparatively expensive, so names are matched first and only the relevant sensors are queried. The HID client is rebuilt on every read rather than cached, which keeps sensor enumeration robust at negligible cost.
 
 The private APIs are loaded at runtime via `dlopen`/`dlsym` — no bridging headers or ObjC needed.
 
@@ -78,9 +92,18 @@ Only 3 Swift source files. No Storyboards, no ObjC, no dependencies.
 
 ## Building
 
+Requires an Xcode toolchain with Swift 6. The project targets macOS 15.0 and produces an arm64-only binary.
+
 ```bash
 xcodebuild -project SwiftTempBar.xcodeproj -scheme SwiftTempBar -configuration Release build
 ```
+
+Open `SwiftTempBar.xcodeproj` in Xcode to run it from the IDE.
+
+## Notes
+
+- SwiftTempBar uses private IOKit/HID and SMC interfaces, so it is intended for local, personal use and is not suitable for distribution on the Mac App Store.
+- Temperatures are read directly from hardware sensors and are indicative rather than calibrated.
 
 ## Acknowledgements
 

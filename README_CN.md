@@ -1,6 +1,17 @@
+<p align="center">
+  <img src="docs/logo.png" width="128" alt="SwiftTempBar logo">
+</p>
+
 # SwiftTempBar
 
-> 由 GLM-5.1 / GLM-5.2 (OpenCode) Vibe Coding 而成。
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-15.0%2B-blue?style=flat-square" alt="macOS 15.0+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-black?style=flat-square" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square" alt="Swift 6">
+  <img src="https://img.shields.io/badge/dependencies-none-brightgreen?style=flat-square" alt="No dependencies">
+</p>
+
+> Vibe Coding而成（DeepSeek V4.1 Flash / OpenCode）
 
 一个轻量级的 macOS 菜单栏温度监控工具，专为 Apple Silicon（M 系列芯片）设计。
 
@@ -23,6 +34,7 @@
 - 会话峰值——自上次睡眠唤醒 / 解锁至今的最高 / 最低温度（按模式统计），显示在菜单顶部
 - 一键打开系统活动监视器
 - 一键打开 GitHub 仓库
+- 菜单内可直接重启或退出
 - 菜单内显示版本号
 - 可配置刷新间隔，提供预设（1秒 / 2秒 / 3秒 / 5秒 / 10秒 / 15秒 / 30秒 / 45秒 / 60秒）及微调（±1秒）
 - 设置自动持久化，重启后保留
@@ -45,12 +57,14 @@ SwiftTempBar 通过 macOS 私有 IOKit/HID API 读取硬件温度传感器，通
 2. **IOHIDEventSystemClientSetMatching** — 按 `UsagePage=0xFF00, Usage=5` 过滤温度传感器
 3. **IOHIDEventSystemClientCopyServices** — 枚举所有匹配的传感器服务
 4. **IOHIDServiceClientCopyProperty** — 读取传感器名称（"Product"）
-5. **IOHIDServiceClientCopyEvent** — 获取温度事件（`kIOHIDEventTypeTemperature = 15`）
+5. **IOHIDServiceClientCopyEvent** — 仅对与当前模式匹配的传感器获取温度事件（`kIOHIDEventTypeTemperature = 15`）
 6. **IOHIDEventGetFloatValue** — 提取温度浮点值
 
 传感器按名称前缀分类：
 - **CPU**：`PMU tdie`、`PMU tdev`、`pACC MTR Temp`、`eACC MTR Temp` 等
 - **GPU**：`GPU MTR Temp Sensor`、`PMU2 tdie`、`PMU2 tdev` 等
+
+读取名称几乎不耗时，而获取事件相对昂贵，因此先匹配名称、只查询命中的传感器。HID 客户端每次读取都重建而不缓存，以很低的代价保证传感器枚举的健壮性。
 
 私有 API 通过 `dlopen`/`dlsym` 在运行时动态加载，无需桥接头文件或 ObjC。
 
@@ -76,9 +90,18 @@ Sources/
 
 ## 构建
 
+需要支持 Swift 6 的 Xcode 工具链。项目目标为 macOS 15.0，产物为 arm64-only 二进制。
+
 ```bash
 xcodebuild -project SwiftTempBar.xcodeproj -scheme SwiftTempBar -configuration Release build
 ```
+
+也可直接用 Xcode 打开 `SwiftTempBar.xcodeproj` 运行。
+
+## 说明
+
+- SwiftTempBar 使用了私有的 IOKit/HID 与 SMC 接口，仅供本地个人使用，不适合上架 Mac App Store。
+- 温度直接读取硬件传感器，仅供参考，未经校准。
 
 ## 致谢
 
