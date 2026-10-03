@@ -20,6 +20,7 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
   - Red: ≥ 56°C (Overheating)
 - Icon prefix mode (optional) — colored dot ● before temperature for better visibility
 - Dot-only mode (optional) — show only the colored dot ●, hiding the number
+- Trend indicator (optional) — reuse the dot: steady ●, rising ▲, falling ▼ (equal-width glyphs, no layout shift)
 - Fan speed display with RPM range (read on menu open)
 - One-click open Activity Monitor
 - One-click open GitHub repository

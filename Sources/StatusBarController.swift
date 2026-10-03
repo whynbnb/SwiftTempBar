@@ -29,6 +29,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var dotOnly: Bool {
         didSet { UserDefaults.standard.set(dotOnly, forKey: "dotOnly") }
     }
+    private var showTrend: Bool {
+        didSet { UserDefaults.standard.set(showTrend, forKey: "trend") }
+    }
     private var lang: String {
         didSet { UserDefaults.standard.set(lang, forKey: "lang") }
     }
@@ -44,6 +47,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         self.colorMode = ud.bool(forKey: "colorMode")
         self.iconStyle = ud.bool(forKey: "iconStyle")
         self.dotOnly = ud.bool(forKey: "dotOnly")
+        self.showTrend = ud.bool(forKey: "trend")
         self.lang = ud.string(forKey: "lang") ?? "en"
         self.unit = ud.string(forKey: "unit") == "f" ? .fahrenheit : .celsius
         super.init()
@@ -57,6 +61,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             "Activity Monitor": "活动监视器",
             "Color Mode": "彩色模式",
             "Dot Only": "仅圆点",
+            "Trend": "趋势指示",
             "Fan": "风扇",
             "No Fan": "无风扇",
             "GitHub": "GitHub",
@@ -82,8 +87,14 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    private static func iconForTemp(_ temp: Double) -> (String, NSColor) {
-        return ("●", colorForTemp(temp))
+    // 复用圆点位置表达趋势：平稳 ●、上升 ▲、下降 ▼。
+    // 三个字形在 monospacedSystemFont 下等宽，切换方向时布局不抖动；阈值 0.5°C 过滤传感器噪声。
+    private static func indicator(previous: Double?, current: Double, enabled: Bool) -> String {
+        guard enabled, let previous else { return "●" }
+        let delta = current - previous
+        if delta > 0.5 { return "▲" }
+        if delta < -0.5 { return "▼" }
+        return "●"
     }
 
     // 温度一律以摄氏存储与比较（保证颜色阈值口径不变），仅在展示时按所选单位换算。
@@ -126,34 +137,36 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             return
         }
         guard force || t != lastTemp else { return }
+        let previous = lastTemp
         lastTemp = t
         let text = formatTemp(t)
+        let textColor: NSColor = colorMode ? Self.colorForTemp(t) : NSColor.controlTextColor
+        let dot = Self.indicator(previous: previous, current: t, enabled: showTrend)
+
         if dotOnly {
-            statusItem.button?.attributedTitle = NSAttributedString(string: "●", attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+            statusItem.button?.attributedTitle = NSAttributedString(string: dot, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
                 .foregroundColor: Self.colorForTemp(t)
             ])
-        } else if iconStyle {
-            let (icon, iconColor) = Self.iconForTemp(t)
-            let attrStr = NSMutableAttributedString()
-            attrStr.append(NSAttributedString(string: icon + " ", attributes: [
-                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
-                .foregroundColor: iconColor,
+            return
+        }
+
+        if iconStyle {
+            let attrStr = NSMutableAttributedString(string: dot + " ", attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
+                .foregroundColor: Self.colorForTemp(t),
                 .baselineOffset: 1.5
-            ]))
+            ])
             attrStr.append(NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
-                .foregroundColor: colorMode ? Self.colorForTemp(t) : NSColor.controlTextColor
+                .foregroundColor: textColor
             ]))
             statusItem.button?.attributedTitle = attrStr
         } else if colorMode {
-            statusItem.button?.attributedTitle = NSAttributedString(
-                string: text,
-                attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
-                    .foregroundColor: Self.colorForTemp(t)
-                ]
-            )
+            statusItem.button?.attributedTitle = NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
+                .foregroundColor: Self.colorForTemp(t)
+            ])
         } else {
             statusItem.button?.title = text
         }
@@ -193,6 +206,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(checkItem(L.t("Dot Only", lang), on: dotOnly, action: #selector(toggleDotOnly)))
         menu.addItem(checkItem(L.t("Color Mode", lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
         menu.addItem(checkItem(L.t("Icon Prefix", lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
+        menu.addItem(checkItem(L.t("Trend", lang), on: showTrend, action: #selector(toggleTrend)))
         menu.addItem(.separator())
 
         let intervalTitle = "\(L.t("Interval", lang)): \(L.sec(interval, lang))"
@@ -279,6 +293,12 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         rebuildMenu()
     }
 
+    @objc private func toggleTrend() {
+        showTrend.toggle()
+        refresh(force: true)
+        rebuildMenu()
+    }
+
     @objc private func toggleLoginItem() {
         let enable = !Self.isLoginItemEnabled
         if enable {
@@ -361,6 +381,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func switchMode(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? String else { return }
         if v == "cpu" { displayMode = .cpu } else { displayMode = .gpu }
+        lastTemp = nil // 切换温度来源，重置趋势基准，避免跨模式误判升降
         refresh(force: true)
         rebuildMenu()
     }
