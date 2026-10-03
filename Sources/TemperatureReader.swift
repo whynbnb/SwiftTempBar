@@ -19,7 +19,7 @@ final class TemperatureReader {
     }
 }
 
-enum DisplayMode {
+enum DisplayMode: Hashable {
     case cpu
     case gpu
 }

@@ -13,6 +13,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private let reader = TemperatureReader()
     private let fanReader = FanReader()
     private static let fanTag = 999
+    private static let peakTag = 998
     private var timer: Timer?
     private var interval: TimeInterval {
         didSet { UserDefaults.standard.set(interval, forKey: "interval") }
@@ -68,6 +69,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             "Icon Prefix": "图标前缀",
             "Interval": "刷新间隔",
             "Launch at Login": "开机自启",
+            "Max": "最高",
+            "Min": "最低",
             "Quit": "退出",
             "Restart": "重启",
             "-1 sec": "-1 秒",
@@ -103,8 +106,36 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         return String(format: "%.0f°", value)
     }
 
+    private func peakText() -> String {
+        let maxLabel = L.t("Max", lang)
+        let minLabel = L.t("Min", lang)
+        guard let p = sessionPeaks[displayMode] else {
+            return "\(maxLabel) --° · \(minLabel) --°"
+        }
+        return "\(maxLabel) \(formatTemp(p.max)) · \(minLabel) \(formatTemp(p.min))"
+    }
+
+    // 睡眠唤醒 / 解锁即视为新会话：清空峰值与趋势基准。
+    private func registerSessionResetObservers() {
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(systemDidWake), name: NSWorkspace.didWakeNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(screenDidUnlock),
+            name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
+    }
+
+    @objc private func systemDidWake() { resetSessionPeaks() }
+    @objc private func screenDidUnlock() { resetSessionPeaks() }
+
+    private func resetSessionPeaks() {
+        sessionPeaks.removeAll()
+        lastTemp = nil
+        refresh(force: true)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        registerSessionResetObservers()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "--°"
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
@@ -125,6 +156,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private var lastTemp: Double?
 
+    // 会话峰值：自上次睡眠唤醒/解锁（或启动、重启）至今，按显示模式累计的最高/最低温度（摄氏）。
+    private var sessionPeaks: [DisplayMode: (max: Double, min: Double)] = [:]
+
     // 温度读取在主线程同步执行：单次 HID 调用很快（<1ms），实测无卡顿。
     // 若未来传感器增多导致延迟，可考虑移至后台队列 + 回主线程更新 UI。
     private func refresh(force: Bool = false) {
@@ -135,6 +169,11 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
                 statusItem.button?.title = "--°"
             }
             return
+        }
+        if let p = sessionPeaks[displayMode] {
+            sessionPeaks[displayMode] = (max: Swift.max(p.max, t), min: Swift.min(p.min, t))
+        } else {
+            sessionPeaks[displayMode] = (max: t, min: t)
         }
         guard force || t != lastTemp else { return }
         let previous = lastTemp
@@ -323,6 +362,21 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         while let item = menu.item(withTag: Self.fanTag) {
             menu.removeItem(item)
         }
+        while let item = menu.item(withTag: Self.peakTag) {
+            menu.removeItem(item)
+        }
+
+        // 会话峰值置顶；风扇信息随后。
+        var index = 0
+        let peak = labelItem(peakText())
+        peak.isEnabled = false
+        peak.tag = Self.peakTag
+        menu.insertItem(peak, at: index)
+        index += 1
+        let peakSep = NSMenuItem.separator()
+        peakSep.tag = Self.peakTag
+        menu.insertItem(peakSep, at: index)
+        index += 1
 
         let fanInfos = fanReader.readFans()
         let fanLabel = L.t("Fan", lang)
@@ -332,10 +386,10 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             let item = labelItem(noFanText)
             item.isEnabled = false
             item.tag = Self.fanTag
-            menu.insertItem(item, at: 0)
+            menu.insertItem(item, at: index)
             let sep = NSMenuItem.separator()
             sep.tag = Self.fanTag
-            menu.insertItem(sep, at: 1)
+            menu.insertItem(sep, at: index + 1)
         } else {
             for (i, fan) in fanInfos.enumerated() {
                 let mainItem = NSMenuItem()
@@ -345,7 +399,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
                 ])
                 mainItem.isEnabled = false
                 mainItem.tag = Self.fanTag
-                menu.insertItem(mainItem, at: i * 2)
+                menu.insertItem(mainItem, at: index + i * 2)
 
                 let rangeItem = NSMenuItem()
                 let rangeText = fan.max > 0 ? "\(fan.min) - \(fan.max) RPM" : ""
@@ -355,11 +409,11 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
                 ])
                 rangeItem.isEnabled = false
                 rangeItem.tag = Self.fanTag
-                menu.insertItem(rangeItem, at: i * 2 + 1)
+                menu.insertItem(rangeItem, at: index + i * 2 + 1)
             }
             let sep = NSMenuItem.separator()
             sep.tag = Self.fanTag
-            menu.insertItem(sep, at: fanInfos.count * 2)
+            menu.insertItem(sep, at: index + fanInfos.count * 2)
         }
     }
 

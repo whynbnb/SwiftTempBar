@@ -22,6 +22,7 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 - Dot-only mode (optional) — show only the colored dot ●, hiding the number
 - Trend indicator (optional) — reuse the dot: steady ●, rising ▲, falling ▼ (equal-width glyphs, no layout shift)
 - Fan speed display with RPM range (read on menu open)
+- Session peak — highest / lowest temperature since the last wake / unlock (per mode), shown at the top of the menu
 - One-click open Activity Monitor
 - One-click open GitHub repository
 - Version label in menu
