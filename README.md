@@ -30,8 +30,8 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 
 ## Requirements
 
-- macOS 13.0 (Ventura) or later
-- Apple Silicon Mac (M1 / M2 / M3 / M4 series)
+- macOS 15.0 (Sequoia) or later
+- Apple Silicon Mac (M-series) only — Intel Macs are not supported
 
 ## How It Works
 

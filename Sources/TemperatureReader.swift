@@ -47,7 +47,8 @@ private extension TemperatureReader {
 }
 
 private enum HIDAPI {
-    private static let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
+    // dlopen 句柄只初始化一次且永不变更，跨线程只读，安全。
+    nonisolated(unsafe) private static let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
 
     typealias CreateFunc = @convention(c) (CFAllocator?) -> UnsafeMutableRawPointer?
     typealias SetMatchingFunc = @convention(c) (UnsafeMutableRawPointer, CFDictionary) -> Int32
@@ -71,7 +72,8 @@ private enum HIDAPI {
 
 private let kIOHIDEventTypeTemperature: Int64 = 15
 
-private let thermalMatchingDict: CFDictionary = {
+// CFDictionary 非 Sendable，但该字典只读且只初始化一次，跨线程只读，安全。
+nonisolated(unsafe) private let thermalMatchingDict: CFDictionary = {
     var page: Int32 = 0xff00
     var usage: Int32 = 5
     let pageNum = CFNumberCreate(kCFAllocatorDefault, .sInt32Type, &page) as CFNumber

@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 
 @main
+@MainActor
 final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let reader = TemperatureReader()
@@ -83,7 +84,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func scheduleTimer() {
         timer?.invalidate()
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            self?.refresh()
+            // Timer 注册在 RunLoop.main，回调必在主线程，故可安全断言主 actor。
+            MainActor.assumeIsolated { self?.refresh() }
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t

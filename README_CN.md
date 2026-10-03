@@ -28,8 +28,8 @@
 
 ## 系统要求
 
-- macOS 13.0 (Ventura) 及以上
-- Apple Silicon Mac（M1 / M2 / M3 / M4 系列）
+- macOS 15.0 (Sequoia) 及以上
+- 仅支持 Apple Silicon Mac（M 系列芯片），不支持 Intel Mac
 
 ## 实现原理
 
