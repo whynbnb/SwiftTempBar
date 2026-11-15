@@ -73,6 +73,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             "Min": "最低",
             "Quit": "退出",
             "Restart": "重启",
+            "Settings": "设置",
             "-1 sec": "-1 秒",
             "+1 sec": "+1 秒",
         ]
@@ -235,36 +236,44 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(checkItem("CPU", on: displayMode == .cpu, action: #selector(switchMode(_:)), represented: "cpu"))
         menu.addItem(checkItem("GPU", on: displayMode == .gpu, action: #selector(switchMode(_:)), represented: "gpu"))
         menu.addItem(.separator())
-        menu.addItem(checkItem("°C", on: unit == .celsius, action: #selector(switchUnit(_:)), represented: "c"))
-        menu.addItem(checkItem("°F", on: unit == .fahrenheit, action: #selector(switchUnit(_:)), represented: "f"))
-        menu.addItem(.separator())
-        menu.addItem(checkItem("English", on: lang == "en", action: #selector(switchLang(_:)), represented: "en"))
-        menu.addItem(checkItem("中文", on: lang == "zh", action: #selector(switchLang(_:)), represented: "zh"))
+
+        // 单位、语言与刷新间隔均不常改，收进「设置」二级菜单，保持主菜单精简。
+        let settingsTitle = L.t("Settings", lang)
+        let settingsItem = NSMenuItem(title: settingsTitle, action: nil, keyEquivalent: "")
+        settingsItem.attributedTitle = NSAttributedString(string: settingsTitle, attributes: [.foregroundColor: NSColor.labelColor])
+        let settingsMenu = NSMenu()
+        settingsMenu.autoenablesItems = false
+        settingsMenu.addItem(checkItem("°C", on: unit == .celsius, action: #selector(switchUnit(_:)), represented: "c"))
+        settingsMenu.addItem(checkItem("°F", on: unit == .fahrenheit, action: #selector(switchUnit(_:)), represented: "f"))
+        settingsMenu.addItem(.separator())
+        settingsMenu.addItem(checkItem("English", on: lang == "en", action: #selector(switchLang(_:)), represented: "en"))
+        settingsMenu.addItem(checkItem("中文", on: lang == "zh", action: #selector(switchLang(_:)), represented: "zh"))
+        settingsMenu.addItem(.separator())
+
+        let intervalTitle = "\(L.t("Interval", lang)): \(L.sec(interval, lang))"
+        let intervalItem = NSMenuItem(title: intervalTitle, action: nil, keyEquivalent: "")
+        intervalItem.attributedTitle = NSAttributedString(string: intervalTitle, attributes: [.foregroundColor: NSColor.labelColor])
+        let intervalMenu = NSMenu()
+        intervalMenu.autoenablesItems = false
+        for s in [1, 2, 3, 5, 10, 15, 30, 45, 60] as [TimeInterval] {
+            intervalMenu.addItem(checkItem(L.sec(s, lang), on: interval == s, action: #selector(setInterval(_:)), represented: NSNumber(value: s)))
+        }
+        let dec = labelItem(L.t("-1 sec", lang)); dec.target = self; dec.action = #selector(decreaseInterval)
+        let inc = labelItem(L.t("+1 sec", lang)); inc.target = self; inc.action = #selector(increaseInterval)
+        intervalMenu.addItem(.separator())
+        intervalMenu.addItem(dec)
+        intervalMenu.addItem(inc)
+        intervalItem.submenu = intervalMenu
+        settingsMenu.addItem(intervalItem)
+        settingsItem.submenu = settingsMenu
+        menu.addItem(settingsItem)
+        menu.addItem(checkItem(L.t("Launch at Login", lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
         menu.addItem(.separator())
 
         menu.addItem(checkItem(L.t("Dot Only", lang), on: dotOnly, action: #selector(toggleDotOnly)))
         menu.addItem(checkItem(L.t("Color Mode", lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
         menu.addItem(checkItem(L.t("Icon Prefix", lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
         menu.addItem(checkItem(L.t("Trend", lang), on: showTrend, action: #selector(toggleTrend)))
-        menu.addItem(.separator())
-
-        let intervalTitle = "\(L.t("Interval", lang)): \(L.sec(interval, lang))"
-        let intervalItem = NSMenuItem(title: intervalTitle, action: nil, keyEquivalent: "")
-        intervalItem.attributedTitle = NSAttributedString(string: intervalTitle, attributes: [.foregroundColor: NSColor.labelColor])
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        for s in [1, 2, 3, 5, 10, 15, 30, 45, 60] as [TimeInterval] {
-            submenu.addItem(checkItem(L.sec(s, lang), on: interval == s, action: #selector(setInterval(_:)), represented: NSNumber(value: s)))
-        }
-        let dec = labelItem(L.t("-1 sec", lang)); dec.target = self; dec.action = #selector(decreaseInterval)
-        let inc = labelItem(L.t("+1 sec", lang)); inc.target = self; inc.action = #selector(increaseInterval)
-        submenu.addItem(.separator())
-        submenu.addItem(dec)
-        submenu.addItem(inc)
-        intervalItem.submenu = submenu
-        menu.addItem(intervalItem)
-
-        menu.addItem(checkItem(L.t("Launch at Login", lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
         menu.addItem(.separator())
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
