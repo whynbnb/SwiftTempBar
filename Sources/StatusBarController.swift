@@ -14,6 +14,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private let fanReader = FanReader()
     private static let fanTag = 999
     private static let peakTag = 998
+    private static let repoURL = "https://github.com/whynbnb/SwiftTempBar"
     private var timer: Timer?
     private var interval: TimeInterval {
         didSet { UserDefaults.standard.set(interval, forKey: "interval") }
@@ -286,7 +287,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let github = labelItem(L.t("GitHub", lang))
         github.target = self
         github.action = #selector(openGitHub)
-        github.toolTip = "https://github.com/WHYBBE/SwiftTempBar"
+        github.toolTip = Self.repoURL
         menu.addItem(github)
 
         let item = labelItem(L.t("Activity Monitor", lang))
@@ -362,7 +363,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     @objc private func openGitHub() {
-        if let url = URL(string: "https://github.com/WHYBBE/SwiftTempBar") {
+        if let url = URL(string: Self.repoURL) {
             NSWorkspace.shared.open(url)
         }
     }
