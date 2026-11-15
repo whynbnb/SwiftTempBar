@@ -29,6 +29,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var pauseWatchdog: Timer?
 
     private var timer: Timer?
+    // ⌥-点击拦截器：普通点击交给系统菜单，⌥-点击仅切换模式。
+    private var optionClickMonitor: Any?
     private var interval: TimeInterval {
         didSet { UserDefaults.standard.set(interval, forKey: "interval") }
     }
@@ -69,34 +71,64 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     private enum L {
+        // 用枚举而非字符串字典：zh 翻译改为穷尽 switch，漏翻会直接编译失败。
+        enum Key: String {
+            case activityMonitor = "Activity Monitor"
+            case openActivityMonitor = "Open Activity Monitor"
+            case colorMode = "Color Mode"
+            case dotOnly = "Dot Only"
+            case trend = "Trend"
+            case fan = "Fan"
+            case noFan = "No Fan"
+            case gitHub = "GitHub"
+            case iconPrefix = "Icon Prefix"
+            case interval = "Interval"
+            case launchAtLogin = "Launch at Login"
+            case launchAtLoginFailed = "Launch at Login Failed"
+            case max = "Max"
+            case min = "Min"
+            case quit = "Quit"
+            case restart = "Restart"
+            case restartFailed = "Restart Failed"
+            case restartFailedDetail = "Could not launch a new instance. The current one is still running."
+            case settings = "Settings"
+            case minusOneSec = "-1 sec"
+            case plusOneSec = "+1 sec"
+            case resetSession = "Reset Session"
+            case resetSessionDetail = "Clears the session high / low and trend baseline."
+        }
+
         static func sec(_ n: Double, _ lang: String) -> String {
             String(format: lang == "zh" ? "%.0f 秒" : "%.0f sec", n)
         }
-        private static let zh: [String: String] = [
-            "Activity Monitor": "活动监视器",
-            "Open Activity Monitor": "打开活动监视器",
-            "Color Mode": "彩色模式",
-            "Dot Only": "仅圆点",
-            "Trend": "趋势指示",
-            "Fan": "风扇",
-            "No Fan": "无风扇",
-            "GitHub": "GitHub",
-            "Icon Prefix": "图标前缀",
-            "Interval": "刷新间隔",
-            "Launch at Login": "开机自启",
-            "Launch at Login Failed": "开机自启设置失败",
-            "Max": "最高",
-            "Min": "最低",
-            "Quit": "退出",
-            "Restart": "重启",
-            "Restart Failed": "重启失败",
-            "Could not launch a new instance. The current one is still running.": "无法启动新实例，当前版本仍在运行。",
-            "Settings": "设置",
-            "-1 sec": "-1 秒",
-            "+1 sec": "+1 秒",
-        ]
-        static func t(_ key: String, _ lang: String) -> String {
-            lang == "zh" ? (zh[key] ?? key) : key
+
+        static func t(_ key: Key, _ lang: String) -> String {
+            guard lang == "zh" else { return key.rawValue }
+            return switch key {
+            case .activityMonitor: "活动监视器"
+            case .openActivityMonitor: "打开活动监视器"
+            case .colorMode: "彩色模式"
+            case .dotOnly: "仅圆点"
+            case .trend: "趋势指示"
+            case .fan: "风扇"
+            case .noFan: "无风扇"
+            case .gitHub: "GitHub"
+            case .iconPrefix: "图标前缀"
+            case .interval: "刷新间隔"
+            case .launchAtLogin: "开机自启"
+            case .launchAtLoginFailed: "开机自启设置失败"
+            case .max: "最高"
+            case .min: "最低"
+            case .quit: "退出"
+            case .restart: "重启"
+            case .restartFailed: "重启失败"
+            case .restartFailedDetail: "无法启动新实例，当前版本仍在运行。"
+            case .settings: "设置"
+            case .minusOneSec: "-1 秒"
+            case .plusOneSec: "+1 秒"
+            case .resetSession: "重置会话峰值"
+            case .resetSessionDetail: "清空本轮的最高 / 最低温度与趋势基准。"
+            }
         }
     }
 
@@ -126,8 +158,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     private func peakText() -> String {
-        let maxLabel = L.t("Max", lang)
-        let minLabel = L.t("Min", lang)
+        let maxLabel = L.t(.max, lang)
+        let minLabel = L.t(.min, lang)
         guard let p = sessionPeaks[displayMode] else {
             return "\(maxLabel) --° · \(minLabel) --°"
         }
@@ -210,11 +242,19 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         refresh(force: true)
     }
 
+    // 菜单入口：重置后重建菜单，避免「最高/最低」停在被清空前的文案上。
+    @objc private func resetSessionPeaksFromMenu() {
+        resetSessionPeaks()
+        rebuildMenu()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "--°"
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
+        // ⌥-点击菜单栏图标快速在 CPU / GPU 之间切换（普通点击仍打开菜单）。
+        installOptionClickMonitor()
         registerSessionObservers()
         refresh()
         rebuildMenu()
@@ -355,7 +395,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(.separator())
 
         // 单位、语言与刷新间隔均不常改，收进「设置」二级菜单，保持主菜单精简。
-        let settingsTitle = L.t("Settings", lang)
+        let settingsTitle = L.t(.settings, lang)
         let settingsItem = NSMenuItem(title: settingsTitle, action: nil, keyEquivalent: "")
         settingsItem.attributedTitle = NSAttributedString(string: settingsTitle, attributes: [.foregroundColor: NSColor.labelColor])
         let settingsMenu = NSMenu()
@@ -367,7 +407,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         settingsMenu.addItem(checkItem("中文", on: lang == "zh", action: #selector(switchLang(_:)), represented: "zh"))
         settingsMenu.addItem(.separator())
 
-        let intervalTitle = "\(L.t("Interval", lang)): \(L.sec(interval, lang))"
+        let intervalTitle = "\(L.t(.interval, lang)): \(L.sec(interval, lang))"
         let intervalItem = NSMenuItem(title: intervalTitle, action: nil, keyEquivalent: "")
         intervalItem.attributedTitle = NSAttributedString(string: intervalTitle, attributes: [.foregroundColor: NSColor.labelColor])
         let intervalMenu = NSMenu()
@@ -375,51 +415,58 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         for s in [1, 2, 3, 5, 10, 15, 30, 45, 60] as [TimeInterval] {
             intervalMenu.addItem(checkItem(L.sec(s, lang), on: interval == s, action: #selector(setInterval(_:)), represented: NSNumber(value: s)))
         }
-        let dec = labelItem(L.t("-1 sec", lang)); dec.target = self; dec.action = #selector(decreaseInterval)
-        let inc = labelItem(L.t("+1 sec", lang)); inc.target = self; inc.action = #selector(increaseInterval)
+        let dec = labelItem(L.t(.minusOneSec, lang)); dec.target = self; dec.action = #selector(decreaseInterval)
+        let inc = labelItem(L.t(.plusOneSec, lang)); inc.target = self; inc.action = #selector(increaseInterval)
         intervalMenu.addItem(.separator())
         intervalMenu.addItem(dec)
         intervalMenu.addItem(inc)
         intervalItem.submenu = intervalMenu
         settingsMenu.addItem(intervalItem)
+        settingsMenu.addItem(.separator())
+        let resetItem = NSMenuItem(title: L.t(.resetSession, lang), action: #selector(resetSessionPeaksFromMenu), keyEquivalent: "")
+        resetItem.target = self
+        resetItem.attributedTitle = NSAttributedString(string: L.t(.resetSession, lang), attributes: [.foregroundColor: NSColor.labelColor])
+        resetItem.toolTip = L.t(.resetSessionDetail, lang)
+        settingsMenu.addItem(resetItem)
         settingsItem.submenu = settingsMenu
         menu.addItem(settingsItem)
-        menu.addItem(checkItem(L.t("Launch at Login", lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
+        menu.addItem(checkItem(L.t(.launchAtLogin, lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
         menu.addItem(.separator())
 
-        menu.addItem(checkItem(L.t("Dot Only", lang), on: dotOnly, action: #selector(toggleDotOnly)))
-        menu.addItem(checkItem(L.t("Color Mode", lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
-        menu.addItem(checkItem(L.t("Icon Prefix", lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
-        menu.addItem(checkItem(L.t("Trend", lang), on: showTrend, action: #selector(toggleTrend)))
+        menu.addItem(checkItem(L.t(.dotOnly, lang), on: dotOnly, action: #selector(toggleDotOnly)))
+        menu.addItem(checkItem(L.t(.colorMode, lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
+        menu.addItem(checkItem(L.t(.iconPrefix, lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
+        menu.addItem(checkItem(L.t(.trend, lang), on: showTrend, action: #selector(toggleTrend)))
         menu.addItem(.separator())
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let versionText = version.map { "v\($0)" } ?? "development"
-        let versionItem = labelItem(versionText)
+        let versionItem = NSMenuItem()
+        versionItem.attributedTitle = NSAttributedString(string: versionText, attributes: [.foregroundColor: NSColor.secondaryLabelColor])
         versionItem.isEnabled = false
         versionItem.toolTip = Bundle.main.bundleIdentifier
         menu.addItem(versionItem)
 
-        let github = labelItem(L.t("GitHub", lang))
+        let github = labelItem(L.t(.gitHub, lang))
         github.target = self
         github.action = #selector(openGitHub)
         github.toolTip = Self.repoURL
         menu.addItem(github)
 
-        let item = labelItem(L.t("Activity Monitor", lang))
+        let item = labelItem(L.t(.activityMonitor, lang))
         item.target = self
         item.action = #selector(openActivityMonitor)
-        item.toolTip = L.t("Open Activity Monitor", lang)
+        item.toolTip = L.t(.openActivityMonitor, lang)
         menu.addItem(item)
         menu.addItem(.separator())
 
-        let restartText = L.t("Restart", lang)
+        let restartText = L.t(.restart, lang)
         let restart = NSMenuItem(title: restartText, action: #selector(restartApp), keyEquivalent: "")
         restart.target = self
         restart.attributedTitle = NSAttributedString(string: restartText, attributes: [.foregroundColor: NSColor.labelColor])
         menu.addItem(restart)
 
-        let quitText = L.t("Quit", lang)
+        let quitText = L.t(.quit, lang)
         let quit = NSMenuItem(title: quitText, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.attributedTitle = NSAttributedString(string: quitText, attributes: [.foregroundColor: NSColor.labelColor])
         menu.addItem(quit)
@@ -440,8 +487,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             label = "\(modeName) --"
         }
         if let peak = sessionPeaks[displayMode] {
-            label += ", \(L.t("Max", lang)) \(formatTemp(peak.max))"
-            label += ", \(L.t("Min", lang)) \(formatTemp(peak.min))"
+            label += ", \(L.t(.max, lang)) \(formatTemp(peak.max))"
+            label += ", \(L.t(.min, lang)) \(formatTemp(peak.min))"
         }
         statusItem.button?.setAccessibilityLabel(label)
     }
@@ -501,7 +548,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func showLoginItemFailure(_ error: Error) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L.t("Launch at Login Failed", lang)
+        alert.messageText = L.t(.launchAtLoginFailed, lang)
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -538,8 +585,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         index += 1
 
         let fanInfos = fanReader.readFans()
-        let fanLabel = L.t("Fan", lang)
-        let noFanText = L.t("No Fan", lang)
+        let fanLabel = L.t(.fan, lang)
+        let noFanText = L.t(.noFan, lang)
 
         if fanInfos.isEmpty {
             let item = labelItem(noFanText)
@@ -601,8 +648,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func showRestartFailure() {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L.t("Restart Failed", lang)
-        alert.informativeText = L.t("Could not launch a new instance. The current one is still running.", lang)
+        alert.messageText = L.t(.restartFailed, lang)
+        alert.informativeText = L.t(.restartFailedDetail, lang)
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
@@ -610,6 +657,27 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func switchMode(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? String else { return }
         if v == "cpu" { displayMode = .cpu } else { displayMode = .gpu }
+        applyModeSwitch()
+    }
+
+    // ⌥-点击菜单栏图标：直接在 CPU / GPU 间切换，不弹菜单。
+    // 普通点击仍由 statusItem.menu 交给系统处理，这样菜单定位/高亮完全走系统默认行为。
+    private func installOptionClickMonitor() {
+        optionClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            guard let self,
+                  let button = self.statusItem.button,
+                  event.window === button.window,
+                  event.modifierFlags.contains(.option),
+                  button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+            else { return event }
+
+            self.displayMode = self.displayMode == .cpu ? .gpu : .cpu
+            self.applyModeSwitch()
+            return nil // 吞掉事件，避免同时弹出菜单
+        }
+    }
+
+    private func applyModeSwitch() {
         // 切换温度来源：清空趋势基准，避免跨模式误判升降；丢弃在途的旧模式读数。
         lastTemp = nil
         previousTemp = nil

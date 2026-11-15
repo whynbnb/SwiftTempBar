@@ -39,6 +39,12 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 - Restart or quit directly from the menu
 - Version label in menu
 - Configurable refresh interval with presets (1s / 2s / 3s / 5s / 10s / 15s / 30s / 45s / 60s) and fine-tuning (±1s)
+- Unit and language switch tucked into a Settings submenu, keeping the main menu short
+- Manually reset the session peak from Settings
+- ⌥-click the menu bar icon to toggle CPU / GPU instantly
+- Sampling pauses automatically while the display sleeps or the screen is locked, and resumes on wake / unlock
+- Sampling runs on a background serial queue, never blocking the UI; CPU reads prefer core die sensors to cut overhead
+- Accessibility label on the menu bar item so VoiceOver can read the current temperature and peak
 - Settings persistence across restarts
 - Launch at login option
 - English / Chinese menu language switch (defaults to English)
@@ -63,10 +69,12 @@ SwiftTempBar reads hardware temperature sensors through macOS private IOKit/HID 
 6. **IOHIDEventGetFloatValue** — extracts the temperature value
 
 Sensors are classified by name prefix:
-- **CPU**: `PMU tdie`, `PMU tdev`, `pACC MTR Temp`, `eACC MTR Temp`, etc.
+- **CPU**: `PMU tdie` (core die, preferred), with `PMU tdev`, `pACC MTR Temp`, `eACC MTR Temp` as fallback
 - **GPU**: `GPU MTR Temp Sensor`, `PMU2 tdie`, `PMU2 tdev`, etc.
 
-Reading the name is essentially free while copying the event is comparatively expensive, so names are matched first and only the relevant sensors are queried. The HID client is rebuilt on every read rather than cached, which keeps sensor enumeration robust at negligible cost.
+Reading the name is essentially free while copying the event is comparatively expensive, so names are matched first and only the relevant sensors are queried. For CPU the core die sensors (`PMU tdie*`) are read in a first pass and the broader fallback set is only scanned when no die sensor is present.
+
+The whole read runs on a dedicated serial queue and is skipped if the previous read has not finished yet, so the main thread never waits on HID. The HID client is rebuilt on every read rather than cached, which keeps sensor enumeration robust at negligible cost.
 
 The private APIs are loaded at runtime via `dlopen`/`dlsym` — no bridging headers or ObjC needed.
 
