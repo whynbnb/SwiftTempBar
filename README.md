@@ -21,34 +21,37 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 
 ## Features
 
-- Real-time CPU / GPU temperature display in the menu bar
-- Switchable CPU and GPU mode
+**Display**
+- Real-time CPU / GPU temperature in the menu bar
+- Switch between CPU and GPU from the menu, or ⌥-click the icon
 - Celsius / Fahrenheit unit switch
-- Color-coded temperature display (optional):
+- Color-coded temperature (optional):
   - Blue: < 35°C (Low)
   - Green: 35–45°C (Normal)
   - Orange: 46–55°C (High)
   - Red: ≥ 56°C (Overheating)
-- Icon prefix mode (optional) — colored dot ● before temperature for better visibility
-- Dot-only mode (optional) — show only the colored dot ●, hiding the number
-- Trend indicator (optional) — reuse the dot: steady ●, rising ▲, falling ▼ (equal-width glyphs, no layout shift)
-- Fan speed display with RPM range (read on menu open)
-- Session peak — highest / lowest temperature since the last wake / unlock (per mode), shown at the top of the menu
-- One-click open Activity Monitor
-- One-click open GitHub repository
-- Restart or quit directly from the menu
-- Version label in menu
-- Configurable refresh interval with presets (1s / 2s / 3s / 5s / 10s / 15s / 30s / 45s / 60s) and fine-tuning (±1s)
-- Unit and language switch tucked into a Settings submenu, keeping the main menu short
-- Manually reset the session peak from Settings
-- ⌥-click the menu bar icon to toggle CPU / GPU instantly
-- Sampling pauses automatically while the display sleeps or the screen is locked, and resumes on wake / unlock
-- Sampling runs on a background serial queue, never blocking the UI; CPU reads prefer core die sensors to cut overhead
-- Accessibility label on the menu bar item so VoiceOver can read the current temperature and peak
-- Settings persistence across restarts
-- Launch at login option
-- English / Chinese menu language switch (defaults to English)
-- No Dock icon — lives entirely in the menu bar
+- Icon prefix mode (optional) — colored dot ● before the temperature
+- Dot-only mode (optional) — show only the colored dot ●
+- Trend indicator (optional) — steady ●, rising ▲, falling ▼ (equal-width glyphs, no layout shift)
+
+**Menu**
+- Session peak — highest / lowest since the last wake / unlock, per mode, shown at the top
+- Fan speed with RPM range (read when the menu opens)
+- Settings submenu — unit, language, refresh interval (presets + ±1s), reset session
+- Launch at login, restart, quit
+- Version label, GitHub, Activity Monitor
+
+**Performance**
+- Sampling runs on a dedicated serial queue and never blocks the UI
+- CPU reads prefer the core die sensors (`PMU tdie`) and fall back when needed
+- Sampling pauses while the display sleeps or the screen is locked, and resumes on wake / unlock
+- Timer tolerance lets macOS coalesce wakeups
+
+**Other**
+- Settings persist across restarts
+- Menu bar item exposes an accessibility label for VoiceOver
+- English / Chinese menu language (defaults to English)
+- No Dock icon, no third-party dependencies
 
 ## Requirements
 
