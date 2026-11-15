@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import CoreGraphics
 
 private enum TempUnit {
     case celsius
@@ -15,6 +16,18 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private static let fanTag = 999
     private static let peakTag = 998
     private static let repoURL = "https://github.com/whynbnb/SwiftTempBar"
+
+    // 温度读取在专用串行队列执行：HID 单次读取约 14–20ms，不能占用主线程。
+    // 用串行队列（而非全局并发队列）保证私有 API 不会被并发调用。
+    private static let readQueue = DispatchQueue(label: "me.whynbnb.SwiftTempBar.temperature", qos: .utility)
+    private var readInFlight = false
+    // 若在读取途中请求了强制刷新（切换显示选项等），结果返回时仍要立即重绘。
+    private var forceRenderPending = false
+    // 每次请求递增；结果返回时若已过期（切换了模式或中途强制刷新）就丢弃。
+    private var readGeneration = 0
+    private var isDisplayAsleep = false
+    private var pauseWatchdog: Timer?
+
     private var timer: Timer?
     private var interval: TimeInterval {
         didSet { UserDefaults.standard.set(interval, forKey: "interval") }
@@ -61,6 +74,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         private static let zh: [String: String] = [
             "Activity Monitor": "活动监视器",
+            "Open Activity Monitor": "打开活动监视器",
             "Color Mode": "彩色模式",
             "Dot Only": "仅圆点",
             "Trend": "趋势指示",
@@ -70,10 +84,13 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             "Icon Prefix": "图标前缀",
             "Interval": "刷新间隔",
             "Launch at Login": "开机自启",
+            "Launch at Login Failed": "开机自启设置失败",
             "Max": "最高",
             "Min": "最低",
             "Quit": "退出",
             "Restart": "重启",
+            "Restart Failed": "重启失败",
+            "Could not launch a new instance. The current one is still running.": "无法启动新实例，当前版本仍在运行。",
             "Settings": "设置",
             "-1 sec": "-1 秒",
             "+1 sec": "+1 秒",
@@ -117,30 +134,88 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         return "\(maxLabel) \(formatTemp(p.max)) · \(minLabel) \(formatTemp(p.min))"
     }
 
-    // 睡眠唤醒 / 解锁即视为新会话：清空峰值与趋势基准。
-    private func registerSessionResetObservers() {
+    // 睡眠 / 锁屏时暂停轮询；唤醒 / 解锁时恢复。唤醒与解锁同时视为新会话，清零峰值。
+    private func registerSessionObservers() {
         let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(systemWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
         ws.addObserver(self, selector: #selector(systemDidWake), name: NSWorkspace.didWakeNotification, object: nil)
-        DistributedNotificationCenter.default().addObserver(
+        ws.addObserver(self, selector: #selector(screenDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(screenDidWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
+
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(
+            self, selector: #selector(screenDidLock),
+            name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
+        dnc.addObserver(
             self, selector: #selector(screenDidUnlock),
             name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
     }
 
-    @objc private func systemDidWake() { resetSessionPeaks() }
-    @objc private func screenDidUnlock() { resetSessionPeaks() }
+    @objc private func systemWillSleep() { pausePolling(watchdog: true) }
+    @objc private func screenDidSleep() { pausePolling(watchdog: true) }
+    @objc private func screenDidLock() { pausePolling(watchdog: false) }
+    @objc private func systemDidWake() { resumePolling(resetSession: true) }
+    @objc private func screenDidUnlock() { resumePolling(resetSession: true) }
+    @objc private func screenDidWake() { resumePolling(resetSession: false) }
+
+    // watchdog：仅睡眠类暂停需要兜底自查屏幕电源；锁屏暂停依赖解锁通知恢复
+    // （CGDisplayIsAsleep 无法判断锁屏状态，若也装 watchdog 会在锁屏时误恢复轮询）。
+    private func pausePolling(watchdog: Bool) {
+        if !isDisplayAsleep {
+            isDisplayAsleep = true
+            timer?.invalidate()
+            timer = nil
+        }
+        if watchdog && pauseWatchdog == nil {
+            schedulePauseWatchdog()
+        }
+    }
+
+    // 兜底：如果唤醒通知丢失（例如仅锁屏后解锁、屏保退出等路径差异），
+    // 就定期自查屏幕电源状态，最多延迟一个间隔即可恢复轮询，避免永久停摆。
+    private func schedulePauseWatchdog() {
+        pauseWatchdog?.invalidate()
+        let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isDisplayAsleep else { return }
+                if CGDisplayIsAsleep(CGMainDisplayID()) == 0 { self.resumePolling(resetSession: false) }
+            }
+        }
+        t.tolerance = 5
+        RunLoop.main.add(t, forMode: .common)
+        pauseWatchdog = t
+    }
+
+    private func resumePolling(resetSession: Bool) {
+        let wasPaused = isDisplayAsleep || timer == nil
+        isDisplayAsleep = false
+        pauseWatchdog?.invalidate()
+        pauseWatchdog = nil
+        // 唤醒与解锁通知可能先后到达、顺序不定：无论是否已恢复轮询，
+        // 只要本次要求清零会话就必须执行，避免靠后到达的通知被提前 return 掉。
+        if resetSession {
+            resetSessionPeaks()
+        } else if wasPaused {
+            refresh(force: true)
+        }
+        if wasPaused { scheduleTimer() }
+    }
 
     private func resetSessionPeaks() {
         sessionPeaks.removeAll()
         lastTemp = nil
+        previousTemp = nil
+        invalidatePendingRead()
+        updateAccessibility()
         refresh(force: true)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        registerSessionResetObservers()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "--°"
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
+        registerSessionObservers()
         refresh()
         rebuildMenu()
         scheduleTimer()
@@ -148,38 +223,79 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private func scheduleTimer() {
         timer?.invalidate()
+        guard !isDisplayAsleep else { timer = nil; return }
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             // Timer 注册在 RunLoop.main，回调必在主线程，故可安全断言主 actor。
             MainActor.assumeIsolated { self?.refresh() }
         }
+        // 允许系统合并唤醒：温度显示不需要毫秒级准点，省电且不影响观感。
+        t.tolerance = interval * 0.1
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
     private var lastTemp: Double?
+    // 趋势基准：保留上一次显示的读数，用于计算 ▲/▼（与 lastTemp 的区别见 apply）。
+    private var previousTemp: Double?
 
     // 会话峰值：自上次睡眠唤醒/解锁（或启动、重启）至今，按显示模式累计的最高/最低温度（摄氏）。
     private var sessionPeaks: [DisplayMode: (max: Double, min: Double)] = [:]
 
-    // 温度读取在主线程同步执行：单次 HID 调用很快（<1ms），实测无卡顿。
-    // 若未来传感器增多导致延迟，可考虑移至后台队列 + 回主线程更新 UI。
+    // 发起一次后台读取。主线程只做参数快照，HID 调用（CPU ~14ms / GPU ~20ms）在专用串行队列执行。
+    // 若上一次尚未返回则跳过本轮，避免慢读在队列里堆积。
     private func refresh(force: Bool = false) {
-        let temp = reader.readTemperature(mode: displayMode)
+        guard !readInFlight else {
+            if force { forceRenderPending = true }
+            return
+        }
+        readInFlight = true
+        readGeneration += 1
+        let generation = readGeneration
+        let mode = displayMode
+        let reader = self.reader
+
+        Self.readQueue.async { [weak self, reader] in
+            let temp = reader.readTemperature(mode: mode)
+            Task { @MainActor in
+                self?.apply(temp, mode: mode, generation: generation, force: force)
+            }
+        }
+    }
+
+    // 丢弃在途结果：模式切换、单位切换等场景下，旧读数不应再影响 UI 或峰值。
+    private func invalidatePendingRead() {
+        readGeneration += 1
+        readInFlight = false
+        forceRenderPending = false
+    }
+
+    private func apply(_ temp: Double?, mode: DisplayMode, generation: Int, force: Bool) {
+        guard generation == readGeneration else { return }
+        readInFlight = false
+        let force = force || forceRenderPending
+        forceRenderPending = false
         guard let t = temp else {
             if lastTemp != nil {
                 lastTemp = nil
+                previousTemp = nil
                 statusItem.button?.title = "--°"
+                updateAccessibility()
             }
             return
         }
-        if let p = sessionPeaks[displayMode] {
-            sessionPeaks[displayMode] = (max: Swift.max(p.max, t), min: Swift.min(p.min, t))
+        // 峰值按模式归档：即使本次结果属于刚切换走的模式，也只记入该模式。
+        if let p = sessionPeaks[mode] {
+            sessionPeaks[mode] = (max: Swift.max(p.max, t), min: Swift.min(p.min, t))
         } else {
-            sessionPeaks[displayMode] = (max: t, min: t)
+            sessionPeaks[mode] = (max: t, min: t)
         }
+        // 当前显示的已是新模式时，不允许旧模式读数覆盖状态栏。
+        guard mode == displayMode else { return }
         guard force || t != lastTemp else { return }
-        let previous = lastTemp
+        let previous = previousTemp
+        previousTemp = t
         lastTemp = t
+        updateAccessibility()
         let text = formatTemp(t)
         let textColor: NSColor = colorMode ? Self.colorForTemp(t) : NSColor.controlTextColor
         let dot = Self.indicator(previous: previous, current: t, enabled: showTrend)
@@ -293,6 +409,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let item = labelItem(L.t("Activity Monitor", lang))
         item.target = self
         item.action = #selector(openActivityMonitor)
+        item.toolTip = L.t("Open Activity Monitor", lang)
         menu.addItem(item)
         menu.addItem(.separator())
 
@@ -307,8 +424,26 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         quit.attributedTitle = NSAttributedString(string: quitText, attributes: [.foregroundColor: NSColor.labelColor])
         menu.addItem(quit)
 
+        // 给菜单栏按钮设置无障碍标签（含模式、温度与单位），VoiceOver 才能读出有意义的内容。
+        updateAccessibility()
+
         statusItem.menu = menu
         menu.delegate = self
+    }
+
+    private func updateAccessibility() {
+        let modeName = displayMode == .cpu ? "CPU" : "GPU"
+        var label: String
+        if let t = lastTemp {
+            label = "\(modeName) \(formatTemp(t))"
+        } else {
+            label = "\(modeName) --"
+        }
+        if let peak = sessionPeaks[displayMode] {
+            label += ", \(L.t("Max", lang)) \(formatTemp(peak.max))"
+            label += ", \(L.t("Min", lang)) \(formatTemp(peak.min))"
+        }
+        statusItem.button?.setAccessibilityLabel(label)
     }
 
     @objc private func switchLang(_ sender: NSMenuItem) {
@@ -350,12 +485,26 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     @objc private func toggleLoginItem() {
         let enable = !Self.isLoginItemEnabled
-        if enable {
-            try? SMAppService.mainApp.register()
-        } else {
-            try? SMAppService.mainApp.unregister()
+        do {
+            if enable {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            showLoginItemFailure(error)
         }
         rebuildMenu()
+    }
+
+    // 未签名或从 DerivedData 直接运行时注册常失败；给出原因，而不是静默保持未勾选。
+    private func showLoginItemFailure(_ error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L.t("Launch at Login Failed", lang)
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     private static var isLoginItemEnabled: Bool {
@@ -433,19 +582,38 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     // 通过 LaunchServices 以 -n（新实例）方式重新拉起自身，成功后再退出当前进程。
+    // 拉起失败时保留当前实例，避免用户“重启”后彻底没有 App。
     @objc private func restartApp() {
         let url = URL(fileURLWithPath: Bundle.main.bundlePath)
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in
-            Task { @MainActor in NSApp.terminate(nil) }
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] app, error in
+            Task { @MainActor in
+                guard app != nil, error == nil else {
+                    self?.showRestartFailure()
+                    return
+                }
+                NSApp.terminate(nil)
+            }
         }
+    }
+
+    private func showRestartFailure() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L.t("Restart Failed", lang)
+        alert.informativeText = L.t("Could not launch a new instance. The current one is still running.", lang)
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     @objc private func switchMode(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? String else { return }
         if v == "cpu" { displayMode = .cpu } else { displayMode = .gpu }
-        lastTemp = nil // 切换温度来源，重置趋势基准，避免跨模式误判升降
+        // 切换温度来源：清空趋势基准，避免跨模式误判升降；丢弃在途的旧模式读数。
+        lastTemp = nil
+        previousTemp = nil
+        invalidatePendingRead()
         refresh(force: true)
         rebuildMenu()
     }

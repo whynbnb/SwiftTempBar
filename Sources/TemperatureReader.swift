@@ -1,12 +1,13 @@
 import Foundation
 
-final class TemperatureReader {
+// 无状态读取器：只依赖常量与运行时加载的函数指针，可安全地在后台队列使用。
+final class TemperatureReader: Sendable {
     func readTemperature(mode: DisplayMode) -> Double? {
         Self.hottestTemperature(mode: mode)
     }
 }
 
-enum DisplayMode: Hashable {
+enum DisplayMode: Hashable, Sendable {
     case cpu
     case gpu
 }
@@ -18,6 +19,11 @@ private extension TemperatureReader {
         name.hasPrefix("pACC MTR Temp") ||
         name.hasPrefix("eACC MTR Temp") ||
         name.contains("CPU")
+    }
+
+    // 核心 die 温度（PMU tdie*）。比 tdev / ACC 更贴近核心真实温度，且传感器数量更少（M4 上 14 vs 22）。
+    static func isCoreCPUTempName(_ name: String) -> Bool {
+        name.hasPrefix("PMU tdie")
     }
 
     static func isLikelyGPUName(_ name: String) -> Bool {
@@ -71,8 +77,11 @@ private func rawRelease(_ ptr: UnsafeMutableRawPointer) {
 }
 
 private extension TemperatureReader {
-    // 关键优化：copyProperty(名字) 极廉价、copyEvent(读取温度) 极昂贵（约 1ms/个）。
-    // 因此先按名字匹配当前模式，仅对匹配的传感器读取事件；结果与「全读后再筛选」完全一致。
+    // 关键优化：copyProperty(名字) 极廉价、copyEvent(读取温度) 极昂贵（约 1.3ms/个）。
+    // 因此先按名字筛选，只对命中的传感器读取事件。
+    //
+    // CPU 还分两轮：先只读核心 die 温度（PMU tdie*，M4 上 14 个），有结果就返回；
+    // 只有在没有 tdie 的机型上才退回到全量 CPU 谓词（tdev / ACC / 含 CPU），作为兜底。
     static func hottestTemperature(mode: DisplayMode) -> Double? {
         guard let create = HIDAPI.create,
               let setMatching = HIDAPI.setMatching,
@@ -83,36 +92,44 @@ private extension TemperatureReader {
         else { return nil }
 
         // 不缓存 HID 客户端：私有 API 行为不确定，缓存 system/services 可能导致
-        // 传感器热插拔后读不到数据。每次重建更安全，单次开销可接受。
+        // 传感器热插拔后读不到数据。每次重建更安全，单次开销可接受（约 1.3ms）。
         guard let system = create(kCFAllocatorDefault) else { return nil }
         _ = setMatching(system, thermalMatchingDict)
         guard let services = copyServices(system)?.takeRetainedValue() else { rawRelease(system); return nil }
 
-        var hottest: Double?
-        let count = CFArrayGetCount(services)
         let field = Int32(kIOHIDEventTypeTemperature << 16)
-        for i in 0..<count {
-            let ptr = UnsafeMutableRawPointer(mutating: CFArrayGetValueAtIndex(services, i))!
-            let name: String
-            if let ref = copyProperty(ptr, "Product" as CFString) {
-                name = ref.takeRetainedValue() as? String ?? "noname"
-            } else {
-                name = "noname"
-            }
-            let match = switch mode {
-            case .cpu: isLikelyCPUName(name)
-            case .gpu: isLikelyGPUName(name)
-            }
-            guard match else { continue }
-            if let event = copyEvent(ptr, kIOHIDEventTypeTemperature, 0, 0) {
+
+        func scan(_ accept: (String) -> Bool) -> Double? {
+            var hottest: Double?
+            let count = CFArrayGetCount(services)
+            for i in 0..<count {
+                guard let raw = CFArrayGetValueAtIndex(services, i) else { continue }
+                let ptr = UnsafeMutableRawPointer(mutating: raw)
+                guard let name = copyProperty(ptr, "Product" as CFString)?.takeRetainedValue() as? String else { continue }
+                guard accept(name) else { continue }
+                guard let event = copyEvent(ptr, kIOHIDEventTypeTemperature, 0, 0) else { continue }
                 let value = getFloatValue(event, field)
                 rawRelease(event)
-                if value >= 0.0 && value < 110.0 && value > (hottest ?? 0) {
+                guard value >= 0.0 && value < 110.0 else { continue }
+                // 不能用 (hottest ?? 0) 作比较基准：首个读数恰好为 0 时会被丢弃。
+                if let current = hottest {
+                    if value > current { hottest = value }
+                } else {
                     hottest = value
                 }
             }
+            return hottest
+        }
+
+        let result: Double?
+        switch mode {
+        case .cpu:
+            // 第一轮只读 die 温度；空结果才走全量兜底（老机型 / 命名差异）。
+            result = scan(isCoreCPUTempName) ?? scan(isLikelyCPUName)
+        case .gpu:
+            result = scan(isLikelyGPUName)
         }
         rawRelease(system)
-        return hottest
+        return result
     }
 }
