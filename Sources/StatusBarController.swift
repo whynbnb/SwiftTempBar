@@ -16,6 +16,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private static let fanTag = 999
     private static let peakTag = 998
     private static let repoURL = "https://github.com/whynbnb/SwiftTempBar"
+    // 按钮默认把文字画得略偏上（约 1pt）。macOS 27 的悬浮胶囊以窗口中心对齐，
+    // 因此统一给字形一个负基线偏移，让内容在胶囊内垂直居中。
+    private static let barTitleOffset: CGFloat = -1
 
     // 温度读取在专用串行队列执行：HID 单次读取约 14–20ms，不能占用主线程。
     // 用串行队列（而非全局并发队列）保证私有 API 不会被并发调用。
@@ -251,8 +254,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.title = "--°"
-        statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
+        // 统一走 attributedTitle：纯色模式也要跟随 barTitleOffset 垂直居中。
+        statusItem.button?.attributedTitle = Self.placeholderTitle()
         // ⌥-点击菜单栏图标快速在 CPU / GPU 之间切换（普通点击仍打开菜单）。
         installOptionClickMonitor()
         registerSessionObservers()
@@ -318,7 +321,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             if lastTemp != nil {
                 lastTemp = nil
                 previousTemp = nil
-                statusItem.button?.title = "--°"
+                statusItem.button?.attributedTitle = Self.placeholderTitle()
                 updateAccessibility()
             }
             return
@@ -343,7 +346,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         if dotOnly {
             statusItem.button?.attributedTitle = NSAttributedString(string: dot, attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
-                .foregroundColor: Self.colorForTemp(t)
+                .foregroundColor: Self.colorForTemp(t),
+                .baselineOffset: Self.barTitleOffset
             ])
             return
         }
@@ -352,21 +356,35 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             let attrStr = NSMutableAttributedString(string: dot + " ", attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
                 .foregroundColor: Self.colorForTemp(t),
-                .baselineOffset: 1.5
+                .baselineOffset: 1.5 + Self.barTitleOffset
             ])
             attrStr.append(NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
-                .foregroundColor: textColor
+                .foregroundColor: textColor,
+                .baselineOffset: Self.barTitleOffset
             ]))
             statusItem.button?.attributedTitle = attrStr
         } else if colorMode {
             statusItem.button?.attributedTitle = NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
-                .foregroundColor: Self.colorForTemp(t)
+                .foregroundColor: Self.colorForTemp(t),
+                .baselineOffset: Self.barTitleOffset
             ])
         } else {
-            statusItem.button?.title = text
+            statusItem.button?.attributedTitle = NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
+                .foregroundColor: NSColor.controlTextColor,
+                .baselineOffset: Self.barTitleOffset
+            ])
         }
+    }
+
+    private static func placeholderTitle() -> NSAttributedString {
+        NSAttributedString(string: "--°", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
+            .foregroundColor: NSColor.controlTextColor,
+            .baselineOffset: barTitleOffset
+        ])
     }
 
     private func labelItem(_ title: String) -> NSMenuItem {
