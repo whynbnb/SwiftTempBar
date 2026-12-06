@@ -484,7 +484,13 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         intervalItem.attributedTitle = NSAttributedString(string: intervalTitle, attributes: [.foregroundColor: NSColor.labelColor])
         let intervalMenu = NSMenu()
         intervalMenu.autoenablesItems = false
-        for s in [1, 2, 3, 5, 10, 15, 30, 45, 60] as [TimeInterval] {
+        var presets: [TimeInterval] = [1, 2, 3, 5, 10, 15, 30, 45, 60]
+        // ±1 秒可以调出预设之外的值（例如 12），把它也列出来，避免菜单里没有任何勾选项。
+        if !presets.contains(interval) {
+            presets.append(interval)
+            presets.sort()
+        }
+        for s in presets {
             intervalMenu.addItem(checkItem(L.sec(s, lang), on: interval == s, action: #selector(setInterval(_:)), represented: NSNumber(value: s)))
         }
         let dec = labelItem(L.t(.minusOneSec, lang)); dec.target = self; dec.action = #selector(decreaseInterval)
