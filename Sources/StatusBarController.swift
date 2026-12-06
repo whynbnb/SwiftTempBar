@@ -30,6 +30,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     // 每次请求递增；结果返回时若已过期（切换了模式或中途强制刷新）就丢弃。
     private var readGeneration = 0
     private var isDisplayAsleep = false
+    // 手动暂停：只停轮询，不写 UserDefaults，下次启动自动恢复。
+    private var isPaused = false
     private var pauseWatchdog: Timer?
 
     private var timer: Timer?
@@ -100,6 +102,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case plusOneSec = "+1 sec"
             case resetSession = "Reset Session"
             case resetSessionDetail = "Clears the session high / low and trend baseline."
+            case pause = "Pause Sampling"
+            case pauseDetail = "Stops the periodic reads. Resumes when unchecked or at next launch."
+            case paused = "Paused"
         }
 
         static func sec(_ n: Double, _ lang: String) -> String {
@@ -132,6 +137,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case .plusOneSec: "+1 秒"
             case .resetSession: "重置会话峰值"
             case .resetSessionDetail: "清空本轮的最高 / 最低温度与趋势基准。"
+            case .pause: "暂停采样"
+            case .pauseDetail: "停止定时读取温度；取消勾选或下次启动时自动恢复。"
+            case .paused: "已暂停"
             }
         }
     }
@@ -267,7 +275,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private func scheduleTimer() {
         timer?.invalidate()
-        guard !isDisplayAsleep else { timer = nil; return }
+        guard !isDisplayAsleep, !isPaused else { timer = nil; return }
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             // Timer 注册在 RunLoop.main，回调必在主线程，故可安全断言主 actor。
             MainActor.assumeIsolated { self?.refresh() }
@@ -288,6 +296,12 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     // 发起一次后台读取。主线程只做参数快照，HID 调用（CPU ~14ms / GPU ~20ms）在专用串行队列执行。
     // 若上一次尚未返回则跳过本轮，避免慢读在队列里堆积。
     private func refresh(force: Bool = false) {
+        // 暂停期间不读硬件，也不显示旧读数，统一显示占位符。
+        if isPaused {
+            statusItem.button?.attributedTitle = Self.placeholderTitle()
+            updateAccessibility()
+            return
+        }
         guard !readInFlight else {
             if force { forceRenderPending = true }
             return
@@ -339,6 +353,11 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let previous = previousTemp
         previousTemp = t
         lastTemp = t
+        render(t, previous: previous)
+    }
+
+    // 只重绘状态栏，不读取硬件：暂停期间修改显示设置、唤醒重绘都走这里。
+    private func render(_ t: Double, previous: Double?) {
         updateAccessibility()
         let text = formatTemp(t)
         let textColor: NSColor = colorMode ? Self.colorForTemp(t) : NSColor.controlTextColor
@@ -412,6 +431,10 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(checkItem("CPU", on: displayMode == .cpu, action: #selector(switchMode(_:)), represented: "cpu"))
         menu.addItem(checkItem("GPU", on: displayMode == .gpu, action: #selector(switchMode(_:)), represented: "gpu"))
         menu.addItem(.separator())
+
+        let pauseItem = checkItem(L.t(.pause, lang), on: isPaused, action: #selector(togglePause))
+        pauseItem.toolTip = L.t(.pauseDetail, lang)
+        menu.addItem(pauseItem)
 
         // 显示选项、单位、语言与刷新间隔均不常改，收进「设置」二级菜单，保持主菜单精简。
         let settingsTitle = L.t(.settings, lang)
@@ -509,6 +532,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             label += ", \(L.t(.max, lang)) \(formatTemp(peak.max))"
             label += ", \(L.t(.min, lang)) \(formatTemp(peak.min))"
         }
+        if isPaused {
+            label += ", \(L.t(.paused, lang))"
+        }
         statusItem.button?.setAccessibilityLabel(label)
     }
 
@@ -522,6 +548,26 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         guard let v = sender.representedObject as? String else { return }
         unit = v == "f" ? .fahrenheit : .celsius
         refresh(force: true)
+        rebuildMenu()
+    }
+
+    @objc private func togglePause() {
+        isPaused.toggle()
+        if isPaused {
+            timer?.invalidate()
+            timer = nil
+            // 暂停后丢弃在途结果，并清掉旧读数，状态栏统一显示占位符。
+            invalidatePendingRead()
+            lastTemp = nil
+            previousTemp = nil
+            statusItem.button?.attributedTitle = Self.placeholderTitle()
+        } else {
+            // 跨过一段暂停后，趋势基准已无意义，重新从 ● 开始。
+            previousTemp = nil
+            refresh(force: true)
+            scheduleTimer()
+        }
+        updateAccessibility()
         rebuildMenu()
     }
 
