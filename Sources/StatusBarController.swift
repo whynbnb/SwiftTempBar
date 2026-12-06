@@ -195,39 +195,45 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
     }
 
-    @objc private func systemWillSleep() { pausePolling(watchdog: true) }
-    @objc private func screenDidSleep() { pausePolling(watchdog: true) }
-    @objc private func screenDidLock() { pausePolling(watchdog: false) }
+    @objc private func systemWillSleep() { pausePolling() }
+    @objc private func screenDidSleep() { pausePolling() }
+    @objc private func screenDidLock() { pausePolling() }
     @objc private func systemDidWake() { resumePolling(resetSession: true) }
     @objc private func screenDidUnlock() { resumePolling(resetSession: true) }
     @objc private func screenDidWake() { resumePolling(resetSession: false) }
 
-    // watchdog：仅睡眠类暂停需要兜底自查屏幕电源；锁屏暂停依赖解锁通知恢复
-    // （CGDisplayIsAsleep 无法判断锁屏状态，若也装 watchdog 会在锁屏时误恢复轮询）。
-    private func pausePolling(watchdog: Bool) {
+    // 睡眠 / 锁屏都可能是最后一次通知：记录暂停状态并装上兜底 watchdog。
+    private func pausePolling() {
         if !isDisplayAsleep {
             isDisplayAsleep = true
             timer?.invalidate()
             timer = nil
         }
-        if watchdog && pauseWatchdog == nil {
+        if pauseWatchdog == nil {
             schedulePauseWatchdog()
         }
     }
 
-    // 兜底：如果唤醒通知丢失（例如仅锁屏后解锁、屏保退出等路径差异），
-    // 就定期自查屏幕电源状态，最多延迟一个间隔即可恢复轮询，避免永久停摆。
+    // 兜底：唤醒 / 解锁通知在部分睡眠、屏保路径下可能丢失，定期自查屏幕电源与会话锁状态，
+    // 约 15–20 秒内恢复轮询，避免永久停摆。CGDisplayIsAsleep 无法判断锁屏，需额外查会话标志。
+    // 手动暂停时 resumePolling 也不会启用定时器，不会误恢复采样。
     private func schedulePauseWatchdog() {
         pauseWatchdog?.invalidate()
         let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isDisplayAsleep else { return }
-                if CGDisplayIsAsleep(CGMainDisplayID()) == 0 { self.resumePolling(resetSession: false) }
+                guard CGDisplayIsAsleep(CGMainDisplayID()) == 0, !Self.isScreenLocked else { return }
+                self.resumePolling(resetSession: false)
             }
         }
         t.tolerance = 5
         RunLoop.main.add(t, forMode: .common)
         pauseWatchdog = t
+    }
+
+    // 锁屏时 CGDisplayIsAsleep 仍可能返回 0；会话字典只在锁屏时带该键，缺失即视为未锁屏。
+    private static var isScreenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     private func resumePolling(resetSession: Bool) {
