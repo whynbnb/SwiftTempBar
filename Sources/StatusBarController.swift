@@ -15,6 +15,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private let fanReader = FanReader()
     private static let fanTag = 999
     private static let peakTag = 998
+    private static let loginItemTag = 997
     private static let repoURL = "https://github.com/whynbnb/SwiftTempBar"
     // 胶囊以按钮窗口的几何中心对齐；不同字号的字形默认都略偏高，需要分别补偿基线。
     private static let textBaselineOffset: CGFloat = -1
@@ -106,6 +107,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case pauseDetail = "Stops the periodic reads. Resumes when unchecked or at next launch."
             case paused = "Paused"
             case ok = "OK"
+            case launchAtLoginApproval = "Approve Launch at Login"
+            case launchAtLoginApprovalDetail = "Allow SwiftTempBar in System Settings > General > Login Items."
+            case openSystemSettings = "Open System Settings"
         }
 
         static func sec(_ n: Double, _ lang: String) -> String {
@@ -142,6 +146,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case .pauseDetail: "停止定时读取温度；取消勾选或下次启动时自动恢复。"
             case .paused: "已暂停"
             case .ok: "好"
+            case .launchAtLoginApproval: "开机自启待批准"
+            case .launchAtLoginApprovalDetail: "请在「系统设置 › 通用 › 登录项」中允许 SwiftTempBar。"
+            case .openSystemSettings: "打开系统设置"
             }
         }
     }
@@ -493,7 +500,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         settingsMenu.addItem(resetItem)
         settingsItem.submenu = settingsMenu
         menu.addItem(settingsItem)
-        menu.addItem(checkItem(L.t(.launchAtLogin, lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
+        let loginItem = checkItem(L.t(.launchAtLogin, lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem))
+        loginItem.tag = Self.loginItemTag
+        menu.addItem(loginItem)
         menu.addItem(.separator())
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -616,6 +625,9 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         do {
             if enable {
                 try SMAppService.mainApp.register()
+                if SMAppService.mainApp.status == .requiresApproval {
+                    showLoginItemApproval()
+                }
             } else {
                 try SMAppService.mainApp.unregister()
             }
@@ -626,14 +638,33 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     // LSUIElement 应用默认没有焦点，弹窗前先激活，避免提示被其他窗口盖住。
-    private func showAlert(message: String, detail: String, style: NSAlert.Style = .warning) {
+    @discardableResult
+    private func showAlert(
+        message: String, detail: String, primary: String? = nil, style: NSAlert.Style = .warning
+    ) -> NSApplication.ModalResponse {
         NSApp.activate()
         let alert = NSAlert()
         alert.alertStyle = style
         alert.messageText = message
         alert.informativeText = detail
-        alert.addButton(withTitle: L.t(.ok, lang))
-        alert.runModal()
+        if let primary {
+            alert.addButton(withTitle: primary)
+            alert.addButton(withTitle: L.t(.ok, lang))
+        } else {
+            alert.addButton(withTitle: L.t(.ok, lang))
+        }
+        return alert.runModal()
+    }
+
+    // register() 成功但系统要求用户去「登录项」批准时不会抛错，状态会停在 requiresApproval。
+    private func showLoginItemApproval() {
+        let response = showAlert(
+            message: L.t(.launchAtLoginApproval, lang),
+            detail: L.t(.launchAtLoginApprovalDetail, lang),
+            primary: L.t(.openSystemSettings, lang))
+        if response == .alertFirstButtonReturn {
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 
     // 未签名或从 DerivedData 直接运行时注册常失败；给出原因，而不是静默保持未勾选。
@@ -658,6 +689,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         while let item = menu.item(withTag: Self.peakTag) {
             menu.removeItem(item)
         }
+        // 登录项状态可能在系统设置里被修改，打开菜单时同步勾选。
+        menu.item(withTag: Self.loginItemTag)?.state = Self.isLoginItemEnabled ? .on : .off
 
         // 会话峰值置顶；风扇信息随后。
         var index = 0
