@@ -37,7 +37,7 @@ A lightweight macOS menu bar temperature monitor for Apple Silicon (M-series chi
 **Menu**
 - Session peak — highest / lowest since the last wake / unlock, per mode, shown at the top
 - Fan speed with RPM range (read when the menu opens)
-- Settings submenu — unit, language, refresh interval (presets + ±1s), reset session
+- Settings submenu — dot-only, color mode, icon prefix, trend, unit, language, refresh interval, reset session
 - Launch at login, restart, quit
 - Version label, GitHub, Activity Monitor
 

@@ -413,12 +413,18 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(checkItem("GPU", on: displayMode == .gpu, action: #selector(switchMode(_:)), represented: "gpu"))
         menu.addItem(.separator())
 
-        // 单位、语言与刷新间隔均不常改，收进「设置」二级菜单，保持主菜单精简。
+        // 显示选项、单位、语言与刷新间隔均不常改，收进「设置」二级菜单，保持主菜单精简。
         let settingsTitle = L.t(.settings, lang)
         let settingsItem = NSMenuItem(title: settingsTitle, action: nil, keyEquivalent: "")
         settingsItem.attributedTitle = NSAttributedString(string: settingsTitle, attributes: [.foregroundColor: NSColor.labelColor])
         let settingsMenu = NSMenu()
         settingsMenu.autoenablesItems = false
+        // 显示相关的四个开关不常改，收进「设置」，主菜单只保留模式与环境信息。
+        settingsMenu.addItem(checkItem(L.t(.dotOnly, lang), on: dotOnly, action: #selector(toggleDotOnly)))
+        settingsMenu.addItem(checkItem(L.t(.colorMode, lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
+        settingsMenu.addItem(checkItem(L.t(.iconPrefix, lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
+        settingsMenu.addItem(checkItem(L.t(.trend, lang), on: showTrend, action: #selector(toggleTrend)))
+        settingsMenu.addItem(.separator())
         settingsMenu.addItem(checkItem("°C", on: unit == .celsius, action: #selector(switchUnit(_:)), represented: "c"))
         settingsMenu.addItem(checkItem("°F", on: unit == .fahrenheit, action: #selector(switchUnit(_:)), represented: "f"))
         settingsMenu.addItem(.separator())
@@ -450,12 +456,6 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         settingsItem.submenu = settingsMenu
         menu.addItem(settingsItem)
         menu.addItem(checkItem(L.t(.launchAtLogin, lang), on: Self.isLoginItemEnabled, action: #selector(toggleLoginItem)))
-        menu.addItem(.separator())
-
-        menu.addItem(checkItem(L.t(.dotOnly, lang), on: dotOnly, action: #selector(toggleDotOnly)))
-        menu.addItem(checkItem(L.t(.colorMode, lang), on: colorMode, action: #selector(toggleColorMode), enabled: !dotOnly))
-        menu.addItem(checkItem(L.t(.iconPrefix, lang), on: iconStyle, action: #selector(toggleIconStyle), enabled: !dotOnly))
-        menu.addItem(checkItem(L.t(.trend, lang), on: showTrend, action: #selector(toggleTrend)))
         menu.addItem(.separator())
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
