@@ -289,6 +289,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var lastTemp: Double?
     // 趋势基准：保留上一次显示的读数，用于计算 ▲/▼（与 lastTemp 的区别见 apply）。
     private var previousTemp: Double?
+    // 当前状态栏是否为占位符。用于在读数为空时清掉旧温度，避免停留在上一模式的读数上。
+    private var isShowingPlaceholder = true
 
     // 会话峰值：自上次睡眠唤醒/解锁（或启动、重启）至今，按显示模式累计的最高/最低温度（摄氏）。
     private var sessionPeaks: [DisplayMode: (max: Double, min: Double)] = [:]
@@ -299,6 +301,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         // 暂停期间不读硬件，也不显示旧读数，统一显示占位符。
         if isPaused {
             statusItem.button?.attributedTitle = Self.placeholderTitle()
+            isShowingPlaceholder = true
             updateAccessibility()
             return
         }
@@ -333,12 +336,15 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let force = force || forceRenderPending
         forceRenderPending = false
         guard let t = temp else {
-            if lastTemp != nil {
-                lastTemp = nil
-                previousTemp = nil
+            // 读数失败或该模式没有传感器：清掉旧温度并显示占位符。
+            // 若只依赖 lastTemp，切换模式后旧模式的数字会一直留在状态栏上。
+            lastTemp = nil
+            previousTemp = nil
+            if !isShowingPlaceholder {
+                isShowingPlaceholder = true
                 statusItem.button?.attributedTitle = Self.placeholderTitle()
-                updateAccessibility()
             }
+            updateAccessibility()
             return
         }
         // 峰值按模式归档：即使本次结果属于刚切换走的模式，也只记入该模式。
@@ -358,6 +364,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     // 只重绘状态栏，不读取硬件：暂停期间修改显示设置、唤醒重绘都走这里。
     private func render(_ t: Double, previous: Double?) {
+        isShowingPlaceholder = false
         updateAccessibility()
         let text = formatTemp(t)
         let textColor: NSColor = colorMode ? Self.colorForTemp(t) : NSColor.controlTextColor
@@ -561,6 +568,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             lastTemp = nil
             previousTemp = nil
             statusItem.button?.attributedTitle = Self.placeholderTitle()
+            isShowingPlaceholder = true
         } else {
             // 跨过一段暂停后，趋势基准已无意义，重新从 ● 开始。
             previousTemp = nil
