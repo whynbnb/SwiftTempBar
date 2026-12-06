@@ -8,11 +8,12 @@ final class FanReader {
         let max: Int
     }
 
-    func readFans() -> [FanInfo] {
-        guard let conn = openSMC() else { return [] }
+    /// nil 表示 SMC 读取失败；空数组表示机器确实没有风扇。
+    func readFans() -> [FanInfo]? {
+        guard let conn = openSMC() else { return nil }
         defer { IOServiceClose(conn) }
 
-        guard let count = readUI8(conn, "FNum") else { return [] }
+        guard let count = readUI8(conn, "FNum") else { return nil }
         var fans: [FanInfo] = []
         for i in 0..<min(Int(count), 32) {
             let current = readRPM(conn, "F\(i)Ac") ?? 0

@@ -110,6 +110,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case launchAtLoginApproval = "Approve Launch at Login"
             case launchAtLoginApprovalDetail = "Allow SwiftTempBar in System Settings > General > Login Items."
             case openSystemSettings = "Open System Settings"
+            case fanUnavailable = "Fan Unavailable"
         }
 
         static func sec(_ n: Double, _ lang: String) -> String {
@@ -149,6 +150,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case .launchAtLoginApproval: "开机自启待批准"
             case .launchAtLoginApprovalDetail: "请在「系统设置 › 通用 › 登录项」中允许 SwiftTempBar。"
             case .openSystemSettings: "打开系统设置"
+            case .fanUnavailable: "无法读取风扇"
             }
         }
     }
@@ -708,15 +710,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         let fanLabel = L.t(.fan, lang)
         let noFanText = L.t(.noFan, lang)
 
-        if fanInfos.isEmpty {
-            let item = labelItem(noFanText)
-            item.isEnabled = false
-            item.tag = Self.fanTag
-            menu.insertItem(item, at: index)
-            let sep = NSMenuItem.separator()
-            sep.tag = Self.fanTag
-            menu.insertItem(sep, at: index + 1)
-        } else {
+        if let fanInfos, !fanInfos.isEmpty {
+            var itemIndex = index
             for (i, fan) in fanInfos.enumerated() {
                 let mainItem = NSMenuItem()
                 mainItem.attributedTitle = NSAttributedString(string: "\(fanLabel) \(i + 1): \(fan.current) RPM", attributes: [
@@ -725,21 +720,34 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
                 ])
                 mainItem.isEnabled = false
                 mainItem.tag = Self.fanTag
-                menu.insertItem(mainItem, at: index + i * 2)
+                menu.insertItem(mainItem, at: itemIndex)
+                itemIndex += 1
 
-                let rangeItem = NSMenuItem()
                 let rangeText = fan.max > 0 ? "\(fan.min) - \(fan.max) RPM" : ""
-                rangeItem.attributedTitle = NSAttributedString(string: rangeText, attributes: [
-                    .foregroundColor: NSColor.secondaryLabelColor,
-                    .font: NSFont.systemFont(ofSize: 11)
-                ])
-                rangeItem.isEnabled = false
-                rangeItem.tag = Self.fanTag
-                menu.insertItem(rangeItem, at: index + i * 2 + 1)
+                if !rangeText.isEmpty {
+                    let rangeItem = NSMenuItem()
+                    rangeItem.attributedTitle = NSAttributedString(string: rangeText, attributes: [
+                        .foregroundColor: NSColor.secondaryLabelColor,
+                        .font: NSFont.systemFont(ofSize: 11)
+                    ])
+                    rangeItem.isEnabled = false
+                    rangeItem.tag = Self.fanTag
+                    menu.insertItem(rangeItem, at: itemIndex)
+                    itemIndex += 1
+                }
             }
             let sep = NSMenuItem.separator()
             sep.tag = Self.fanTag
-            menu.insertItem(sep, at: index + fanInfos.count * 2)
+            menu.insertItem(sep, at: itemIndex)
+        } else {
+            // nil 表示 SMC 读取失败，空数组表示机器确实没有风扇，两者不再混为一谈。
+            let item = labelItem(fanInfos == nil ? L.t(.fanUnavailable, lang) : noFanText)
+            item.isEnabled = false
+            item.tag = Self.fanTag
+            menu.insertItem(item, at: index)
+            let sep = NSMenuItem.separator()
+            sep.tag = Self.fanTag
+            menu.insertItem(sep, at: index + 1)
         }
     }
 
