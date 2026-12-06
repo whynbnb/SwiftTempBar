@@ -16,9 +16,10 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     private static let fanTag = 999
     private static let peakTag = 998
     private static let repoURL = "https://github.com/whynbnb/SwiftTempBar"
-    // 按钮默认把文字画得略偏上（约 1pt）。macOS 27 的悬浮胶囊以窗口中心对齐，
-    // 因此统一给字形一个负基线偏移，让内容在胶囊内垂直居中。
-    private static let barTitleOffset: CGFloat = -1
+    // 胶囊以按钮窗口的几何中心对齐；不同字号的字形默认都略偏高，需要分别补偿基线。
+    private static let textBaselineOffset: CGFloat = -1.5
+    private static let dotOnlyBaselineOffset: CGFloat = -1
+    private static let prefixDotBaselineOffset: CGFloat = 0.5
 
     // 温度读取在专用串行队列执行：HID 单次读取约 14–20ms，不能占用主线程。
     // 用串行队列（而非全局并发队列）保证私有 API 不会被并发调用。
@@ -254,7 +255,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        // 统一走 attributedTitle：纯色模式也要跟随 barTitleOffset 垂直居中。
+        // 统一走 attributedTitle：纯色模式也要跟随基线补偿垂直居中。
         statusItem.button?.attributedTitle = Self.placeholderTitle()
         // ⌥-点击菜单栏图标快速在 CPU / GPU 之间切换（普通点击仍打开菜单）。
         installOptionClickMonitor()
@@ -347,7 +348,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             statusItem.button?.attributedTitle = NSAttributedString(string: dot, attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
                 .foregroundColor: Self.colorForTemp(t),
-                .baselineOffset: Self.barTitleOffset
+                .baselineOffset: Self.dotOnlyBaselineOffset
             ])
             return
         }
@@ -356,25 +357,25 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             let attrStr = NSMutableAttributedString(string: dot + " ", attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
                 .foregroundColor: Self.colorForTemp(t),
-                .baselineOffset: 1.5 + Self.barTitleOffset
+                .baselineOffset: Self.prefixDotBaselineOffset
             ])
             attrStr.append(NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
                 .foregroundColor: textColor,
-                .baselineOffset: Self.barTitleOffset
+                .baselineOffset: Self.textBaselineOffset
             ]))
             statusItem.button?.attributedTitle = attrStr
         } else if colorMode {
             statusItem.button?.attributedTitle = NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
                 .foregroundColor: Self.colorForTemp(t),
-                .baselineOffset: Self.barTitleOffset
+                .baselineOffset: Self.textBaselineOffset
             ])
         } else {
             statusItem.button?.attributedTitle = NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
                 .foregroundColor: NSColor.controlTextColor,
-                .baselineOffset: Self.barTitleOffset
+                .baselineOffset: Self.textBaselineOffset
             ])
         }
     }
@@ -383,7 +384,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         NSAttributedString(string: "--°", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular),
             .foregroundColor: NSColor.controlTextColor,
-            .baselineOffset: barTitleOffset
+            .baselineOffset: textBaselineOffset
         ])
     }
 
