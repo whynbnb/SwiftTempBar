@@ -19,7 +19,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     // 胶囊以按钮窗口的几何中心对齐；不同字号的字形默认都略偏高，需要分别补偿基线。
     private static let textBaselineOffset: CGFloat = -1.5
     private static let dotOnlyBaselineOffset: CGFloat = -1
-    private static let prefixDotBaselineOffset: CGFloat = 0.5
+    private static let prefixDotBaselineOffset: CGFloat = 0
 
     // 温度读取在专用串行队列执行：HID 单次读取约 14–20ms，不能占用主线程。
     // 用串行队列（而非全局并发队列）保证私有 API 不会被并发调用。
