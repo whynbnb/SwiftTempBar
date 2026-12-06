@@ -105,6 +105,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case pause = "Pause Sampling"
             case pauseDetail = "Stops the periodic reads. Resumes when unchecked or at next launch."
             case paused = "Paused"
+            case ok = "OK"
         }
 
         static func sec(_ n: Double, _ lang: String) -> String {
@@ -140,6 +141,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
             case .pause: "暂停采样"
             case .pauseDetail: "停止定时读取温度；取消勾选或下次启动时自动恢复。"
             case .paused: "已暂停"
+            case .ok: "好"
             }
         }
     }
@@ -623,14 +625,20 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
         rebuildMenu()
     }
 
+    // LSUIElement 应用默认没有焦点，弹窗前先激活，避免提示被其他窗口盖住。
+    private func showAlert(message: String, detail: String, style: NSAlert.Style = .warning) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.addButton(withTitle: L.t(.ok, lang))
+        alert.runModal()
+    }
+
     // 未签名或从 DerivedData 直接运行时注册常失败；给出原因，而不是静默保持未勾选。
     private func showLoginItemFailure(_ error: Error) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L.t(.launchAtLoginFailed, lang)
-        alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        showAlert(message: L.t(.launchAtLoginFailed, lang), detail: error.localizedDescription)
     }
 
     private static var isLoginItemEnabled: Bool {
@@ -725,12 +733,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     private func showRestartFailure() {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L.t(.restartFailed, lang)
-        alert.informativeText = L.t(.restartFailedDetail, lang)
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        showAlert(message: L.t(.restartFailed, lang), detail: L.t(.restartFailedDetail, lang))
     }
 
     @objc private func switchMode(_ sender: NSMenuItem) {
